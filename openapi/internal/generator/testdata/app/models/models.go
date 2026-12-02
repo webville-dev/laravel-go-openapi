@@ -62,3 +62,9 @@ type User struct {
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
 }
+
+// Statuses are the statuses a ticket can be given.
+var Statuses = []Status{Open, Closed}
+
+// Regions are where a ticket can be handled. Another package adds to them.
+var Regions = []string{"eu", "us"}

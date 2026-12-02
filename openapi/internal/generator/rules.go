@@ -29,6 +29,24 @@ type fieldRules struct {
 	distinct bool
 	// extra are the rules that JSON Schema can't express.
 	extra []string
+	// unread are the warnings about rules that couldn't be read, which a
+	// directive on the field can answer. They are reported once, where the
+	// field is first documented.
+	unread []unread
+}
+
+type unread struct {
+	pos     token.Pos
+	message string
+}
+
+// reading is the Rules method being read.
+type reading struct {
+	info *types.Info
+	// field is the field whose rules are being read.
+	field string
+	// locals are the method's variables that are assigned a value once.
+	locals map[types.Object]ast.Expr
 }
 
 type typeRules struct {
@@ -121,6 +139,9 @@ func (g *generator) readRules(decl funcDecl, into *typeRules) {
 		g.warn(decl.decl.Pos(), "the rules are chosen when the request arrives, with more than one validation.For: only the last is documented")
 	}
 
+	g.reading = &reading{info: info, locals: onceAssigned(info, decl.decl.Body)}
+	defer func() { g.reading = nil }()
+
 	call := calls[len(calls)-1]
 	if call.Ellipsis.IsValid() {
 		g.warn(call.Pos(), "the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them")
@@ -167,6 +188,7 @@ func (g *generator) readField(decl funcDecl, expr ast.Expr, into *typeRules) {
 		g.warn(call.Pos(), fmt.Sprintf("the rules of %s are a list built when the request arrives, so they can't be read", v.Name()))
 		return
 	}
+	g.reading.field = v.Name()
 	for _, arg := range call.Args[1:] {
 		g.readRule(info, arg, rules, false)
 	}
@@ -218,21 +240,44 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 		return &n
 	}
 	values := func(call *ast.CallExpr) []any {
-		if call.Ellipsis.IsValid() {
-			g.warn(call.Pos(), "the values are a list built when the request arrives, so they aren't documented")
+		unknown := func() []any {
+			rules.unread = append(rules.unread, unread{call.Pos(), fmt.Sprintf(
+				"the values of %s are built when the request arrives, so they aren't documented: pass constants or a package-level list of them, or declare them with //openapi:type",
+				g.reading.field,
+			)})
+
 			return nil
 		}
+
 		var out []any
-		for _, arg := range call.Args {
+		for i, arg := range call.Args {
+			if call.Ellipsis.IsValid() && i == len(call.Args)-1 {
+				// In(statuses...) takes a list, which is the same for every
+				// request when nothing changes it.
+				spread, ok := g.constList(info, arg, g.reading.locals, 0)
+				if !ok {
+					return unknown()
+				}
+				out = append(out, spread...)
+
+				continue
+			}
 			value, ok := constValue(info.Types[arg].Value)
 			if !ok {
-				g.warn(arg.Pos(), "the value isn't a constant, so the values aren't documented")
-				return nil
+				return unknown()
 			}
 			out = append(out, value)
 		}
 
-		return out
+		// The same value twice says nothing more.
+		var distinct []any
+		for _, value := range out {
+			if !slices.Contains(distinct, value) {
+				distinct = append(distinct, value)
+			}
+		}
+
+		return distinct
 	}
 
 	if conditional {
@@ -511,9 +556,17 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 		// rules sit beside it.
 		out = spec.Schema{AllOf: []*spec.Schema{schema}}
 		if component, ok := g.schemas.Get(strings.TrimPrefix(schema.Ref, "#/components/schemas/")); ok && rules.enum != nil && component.Enum != nil {
-			// In lists the values of an enum that the field takes, so the
-			// field's schema is those values rather than the whole enum.
-			out = spec.Schema{Type: component.Type}
+			if sameValues(rules.enum, component.Enum) {
+				// In lists every value of the enum, as the component does.
+				narrowed := *rules
+				narrowed.enum = nil
+				rules = &narrowed
+			} else {
+				// In lists the values of an enum that the field takes, so
+				// the field's schema is those values rather than the whole
+				// enum.
+				out = spec.Schema{Type: component.Type}
+			}
 		}
 	}
 	plain := func() bool {
@@ -641,5 +694,31 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 		for _, pattern := range patterns {
 			out.AllOf = append(out.AllOf, &spec.Schema{Pattern: pattern})
 		}
+	}
+}
+
+// sameValues reports whether two lists hold the same values, in any order.
+func sameValues(a, b []any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, value := range a {
+		if !slices.Contains(b, value) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// report warns about the rules of a field that couldn't be read, the first
+// time the field is documented.
+func (g *generator) report(rules *fieldRules) {
+	for rules != nil {
+		for _, one := range rules.unread {
+			g.warn(one.pos, one.message)
+		}
+		rules.unread = nil
+		rules = rules.each
 	}
 }

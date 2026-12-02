@@ -563,6 +563,7 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 	if m == request {
 		rule := rules[f.v]
 		if rule != nil {
+			g.report(rule)
 			schema = g.constrain(schema, inner, rule, f.name)
 			// A required field can't be null, and a Sometimes field is
 			// only checked when it is sent.

@@ -373,6 +373,45 @@ func TestFilesAndStreamsAreDocumented(t *testing.T) {
 	doc.wantWarnings()
 }
 
+// rule.In's values are read from a list that is the same for every
+// request, and not from one that something changes.
+func TestInReadsListsThatNeverChange(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, post("/api/choices", "fixture/handlers/enums.Store"))
+	property := func(name string, path ...string) any {
+		return doc.schema("Choices", append([]string{"properties", name}, path...)...)
+	}
+
+	// A slice expression, which may be any part of the list, isn't read.
+	equal(t, "size", property("size", "enum"), nil)
+	equal(t, "color", property("color", "enum"), nil)
+	equal(t, "shade", property("shade", "enum"), []string{"light", "dark"})
+	equal(t, "both", property("both", "enum"), nil)
+	// Every value of the enum is the enum itself.
+	equal(t, "status", property("status"), map[string]string{"$ref": "#/components/schemas/Status"})
+	equal(t, "statuses", property("statuses", "items"), map[string]string{"$ref": "#/components/schemas/Status"})
+	equal(t, "open", property("open"), map[string]any{"type": "string", "enum": []string{"open"}})
+	equal(t, "local", property("local", "enum"), []string{"a", "b"})
+	equal(t, "mixed", property("mixed", "enum"), []string{"x", "a", "b"})
+	equal(t, "not", property("not", "not"), map[string]any{"enum": []string{"a", "b"}})
+
+	for _, name := range []string{"tier", "plan", "channel", "region", "sort", "shadow"} {
+		equal(t, name, property(name), map[string]string{"type": "string"})
+	}
+
+	const why = " are built when the request arrives, so they aren't documented: pass constants or a package-level list of them, or declare them with //openapi:type"
+	doc.wantWarnings(
+		"POST /api/choices: the values of Size"+why,
+		"POST /api/choices: the values of Color"+why,
+		"POST /api/choices: the values of Both"+why,
+		"POST /api/choices: the values of Tier"+why,
+		"POST /api/choices: the values of Plan"+why,
+		"POST /api/choices: the values of Channel"+why,
+		"POST /api/choices: the values of Region"+why,
+		"POST /api/choices: the values of Sort"+why,
+		"POST /api/choices: the values of Shadow"+why,
+	)
+}
+
 // fixes are the routes of the fixture application that the tests in this
 // file document, beside the routes of the golden document.
 var fixes = []web.Route{

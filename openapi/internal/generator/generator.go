@@ -84,6 +84,10 @@ type generator struct {
 	// docs are the doc comments of fields, types, and constants, by the
 	// position of the name they document.
 	docs map[token.Pos]string
+	// vars are the package-level variables with an initial value, and
+	// changed are the ones that the application assigns to later.
+	vars    map[*types.Var]varDecl
+	changed map[*types.Var]bool
 
 	schemas *spec.Map[*spec.Schema]
 	// names maps a type in a mode to its component's name, and taken maps
@@ -91,6 +95,8 @@ type generator struct {
 	names map[string]string
 	taken map[string]string
 	rules map[*types.TypeName]*typeRules
+	// reading is the Rules method whose rules are being read.
+	reading *reading
 
 	security *spec.Map[*spec.SecurityScheme]
 	tags     map[string]string
@@ -121,6 +127,8 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		pkgs:     map[string]*packages.Package{},
 		funcs:    map[*types.Func]funcDecl{},
 		docs:     map[token.Pos]string{},
+		vars:     map[*types.Var]varDecl{},
+		changed:  map[*types.Var]bool{},
 		schemas:  spec.NewMap[*spec.Schema](),
 		names:    map[string]string{},
 		taken:    map[string]string{},
@@ -271,6 +279,8 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 	if key := packageDocKey(pkg); file.Doc != nil && g.docs[key] == "" {
 		g.docs[key] = docText(file.Doc)
 	}
+
+	g.indexVars(pkg, file)
 
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
