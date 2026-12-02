@@ -320,11 +320,22 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 		case rulePkg + ".NotIn":
 			rules.not = values(e)
 		case rulePkg + ".Regex":
-			if pattern, ok := constString(info, arg(0)); ok {
-				rules.patterns = append(rules.patterns, pattern)
-			} else {
+			source, ok := constString(info, arg(0))
+			if !ok {
 				g.warn(e.Pos(), "the pattern isn't a constant, so it isn't documented")
+				break
 			}
+			pattern, err := ecmaPattern(source)
+			if err != nil {
+				// The document is looser than the application here, and
+				// never wrong: the rule is still listed for a reader.
+				g.warn(e.Pos(), fmt.Sprintf("the pattern %s can't be written as an ECMA-262 pattern (%s): it is listed in x-rules instead", source, err))
+				if name := "regex:" + source; !slices.Contains(rules.extra, name) {
+					rules.extra = append(rules.extra, name)
+				}
+				break
+			}
+			rules.patterns = append(rules.patterns, pattern)
 		case rulePkg + ".URLSchemes":
 			rules.format = "uri"
 			extra()
