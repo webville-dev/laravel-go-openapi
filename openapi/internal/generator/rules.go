@@ -1,0 +1,634 @@
+package generator
+
+import (
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+
+	"github.com/example/laravel-openapi/internal/spec"
+)
+
+// fieldRules are the rules of one field, as read from the source of its
+// form's Rules method.
+type fieldRules struct {
+	required bool
+	// min and max are the bounds of Min, Max, Between, and Size, which
+	// measure the field by its type.
+	min, max   *float64
+	multipleOf *float64
+	enum       []any
+	not        []any
+	format     string
+	patterns   []string
+	// each holds the rules inside rule.Each, for a list's items.
+	each     *fieldRules
+	distinct bool
+	// extra are the rules that JSON Schema can't express.
+	extra []string
+}
+
+type typeRules struct {
+	fields map[*types.Var]*fieldRules
+}
+
+// rulesOf returns the rules of a form's fields, with those of the structs
+// it embeds.
+func (g *generator) rulesOf(t types.Type) map[*types.Var]*fieldRules {
+	t, _ = strip(t)
+	named, ok := t.(*types.Named)
+	if !ok {
+		return nil
+	}
+
+	rules := map[*types.Var]*fieldRules{}
+	g.collectRules(named, rules, map[*types.TypeName]bool{})
+
+	return rules
+}
+
+func (g *generator) collectRules(named *types.Named, into map[*types.Var]*fieldRules, seen map[*types.TypeName]bool) {
+	if seen[named.Obj()] {
+		return
+	}
+	seen[named.Obj()] = true
+
+	for v, rule := range g.typeRules(named).fields {
+		into[v] = rule
+	}
+	if st, ok := named.Underlying().(*types.Struct); ok {
+		for i := range st.NumFields() {
+			if !st.Field(i).Embedded() {
+				continue
+			}
+			inner, _ := strip(st.Field(i).Type())
+			if embedded, ok := inner.(*types.Named); ok {
+				g.collectRules(embedded, into, seen)
+			}
+		}
+	}
+}
+
+// typeRules reads the Rules method that named declares.
+func (g *generator) typeRules(named *types.Named) *typeRules {
+	if cached, ok := g.rules[named.Obj()]; ok {
+		return cached
+	}
+	rules := &typeRules{fields: map[*types.Var]*fieldRules{}}
+	g.rules[named.Obj()] = rules
+
+	origin := named.Origin()
+	for i := range origin.NumMethods() {
+		method := origin.Method(i)
+		if method.Name() != "Rules" {
+			continue
+		}
+		decl, ok := g.funcs[method]
+		if !ok {
+			g.warn(method.Pos(), fmt.Sprintf("the source of %s.Rules couldn't be read, so its rules aren't documented", named.Obj().Name()))
+			break
+		}
+		g.readRules(decl, rules)
+	}
+
+	return rules
+}
+
+// readRules reads the fields' rules from the validation.For call of a
+// Rules method.
+func (g *generator) readRules(decl funcDecl, into *typeRules) {
+	info := decl.pkg.TypesInfo
+	var calls []*ast.CallExpr
+	ast.Inspect(decl.decl.Body, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if fn := callee(info, call); fn != nil && funcKey(fn) == validationPkg+".For" {
+				calls = append(calls, call)
+			}
+		}
+
+		return true
+	})
+
+	switch len(calls) {
+	case 0:
+		g.warn(decl.decl.Pos(), "the rules aren't built with validation.For, so they can't be read: the fields are documented without them")
+		return
+	case 1:
+	default:
+		g.warn(decl.decl.Pos(), "the rules are chosen when the request arrives, with more than one validation.For: only the last is documented")
+	}
+
+	call := calls[len(calls)-1]
+	if call.Ellipsis.IsValid() {
+		g.warn(call.Pos(), "the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them")
+		return
+	}
+	for _, arg := range call.Args[1:] {
+		g.readField(decl, arg, into)
+	}
+}
+
+// readField reads one rule.Field(&form.Name, rules...).
+func (g *generator) readField(decl funcDecl, expr ast.Expr, into *typeRules) {
+	info := decl.pkg.TypesInfo
+
+	// Label and Invalid are chained onto the Field call.
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	for ok {
+		if fn := callee(info, call); fn != nil && funcKey(fn) == rulePkg+".Field" {
+			break
+		}
+		sel, isMethod := call.Fun.(*ast.SelectorExpr)
+		if !isMethod {
+			ok = false
+			break
+		}
+		call, ok = ast.Unparen(sel.X).(*ast.CallExpr)
+	}
+	if !ok || len(call.Args) == 0 {
+		g.warn(expr.Pos(), "this field's rules aren't a rule.Field call, so they can't be read")
+		return
+	}
+
+	v := fieldOf(info, call.Args[0])
+	if v == nil {
+		g.warn(call.Args[0].Pos(), "the field isn't named as &form.Field, so its rules can't be read")
+		return
+	}
+	rules := into.fields[v]
+	if rules == nil {
+		rules = &fieldRules{}
+		into.fields[v] = rules
+	}
+	if call.Ellipsis.IsValid() {
+		g.warn(call.Pos(), fmt.Sprintf("the rules of %s are a list built when the request arrives, so they can't be read", v.Name()))
+		return
+	}
+	for _, arg := range call.Args[1:] {
+		g.readRule(info, arg, rules, false)
+	}
+}
+
+// fieldOf returns the field that &form.Field points to.
+func fieldOf(info *types.Info, expr ast.Expr) *types.Var {
+	unary, ok := ast.Unparen(expr).(*ast.UnaryExpr)
+	if !ok || unary.Op != token.AND {
+		return nil
+	}
+	sel, ok := ast.Unparen(unary.X).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	if _, direct := ast.Unparen(sel.X).(*ast.Ident); !direct {
+		return nil
+	}
+	selection := info.Selections[sel]
+	if selection == nil {
+		return nil
+	}
+	v, _ := selection.Obj().(*types.Var)
+
+	return v
+}
+
+// readRule reads one rule into rules. A rule inside rule.When applies to
+// some requests only, so it is listed as conditional rather than enforced.
+func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules, conditional bool) {
+	expr = ast.Unparen(expr)
+	extra := func() {
+		name := g.ruleName(info, expr)
+		if conditional {
+			name = "when:" + name
+		}
+		if !slices.Contains(rules.extra, name) {
+			rules.extra = append(rules.extra, name)
+		}
+	}
+	number := func(arg ast.Expr) *float64 {
+		value := info.Types[arg].Value
+		if value == nil || (value.Kind() != constant.Int && value.Kind() != constant.Float) {
+			g.warn(arg.Pos(), "the limit isn't a constant, so it isn't documented")
+			return nil
+		}
+		n, _ := constant.Float64Val(value)
+
+		return &n
+	}
+	values := func(call *ast.CallExpr) []any {
+		if call.Ellipsis.IsValid() {
+			g.warn(call.Pos(), "the values are a list built when the request arrives, so they aren't documented")
+			return nil
+		}
+		var out []any
+		for _, arg := range call.Args {
+			value, ok := constValue(info.Types[arg].Value)
+			if !ok {
+				g.warn(arg.Pos(), "the value isn't a constant, so the values aren't documented")
+				return nil
+			}
+			out = append(out, value)
+		}
+
+		return out
+	}
+
+	if conditional {
+		if call, ok := expr.(*ast.CallExpr); !ok || ruleKey(info, call) != rulePkg+".When" {
+			extra()
+			return
+		}
+	}
+
+	switch e := expr.(type) {
+	case *ast.SelectorExpr, *ast.Ident:
+		obj := info.ObjectOf(identOf(e))
+		if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != rulePkg {
+			if _, local := obj.(*types.Var); local && obj.Parent() != obj.Pkg().Scope() {
+				g.warn(expr.Pos(), fmt.Sprintf("the rule %s is a variable set when the request arrives, so it can't be read", obj.Name()))
+				return
+			}
+			extra()
+			return
+		}
+
+		switch obj.Name() {
+		case "Required":
+			rules.required = true
+		case "Email":
+			rules.format = "email"
+		case "URL":
+			rules.format = "uri"
+		case "UUID":
+			rules.format = "uuid"
+		case "Distinct":
+			rules.distinct = true
+		case "Password":
+			rules.format = "password"
+			extra()
+		case "Bail", "String", "File":
+			// These say nothing that the field's type doesn't.
+		default:
+			extra()
+		}
+
+	case *ast.CallExpr:
+		// A method chained onto a rule adjusts it, as Message and Ignore
+		// do, so the rule it is chained onto is the one to read.
+		if sel, ok := e.Fun.(*ast.SelectorExpr); ok && info.Selections[sel] != nil {
+			if isNamed(info.TypeOf(sel.X), rulePkg, "PasswordRule") {
+				rules.format = "password"
+				if sel.Sel.Name == "Min" && len(e.Args) == 1 {
+					rules.min = number(e.Args[0])
+				}
+				g.readRule(info, sel.X, rules, false)
+
+				return
+			}
+			if isNamed(info.TypeOf(sel.X), rulePkg, "Check") || isNamed(info.TypeOf(sel.X), rulePkg, "EachRule") {
+				g.readRule(info, sel.X, rules, false)
+				return
+			}
+			extra()
+
+			return
+		}
+
+		arg := func(i int) ast.Expr {
+			if i < len(e.Args) {
+				return e.Args[i]
+			}
+
+			return nil
+		}
+		switch ruleKey(info, e) {
+		case rulePkg + ".Min":
+			rules.min = number(arg(0))
+		case rulePkg + ".Max":
+			rules.max = number(arg(0))
+		case rulePkg + ".Between":
+			rules.min, rules.max = number(arg(0)), number(arg(1))
+		case rulePkg + ".Size":
+			rules.min = number(arg(0))
+			rules.max = rules.min
+		case rulePkg + ".MultipleOf":
+			rules.multipleOf = number(arg(0))
+		case rulePkg + ".In":
+			rules.enum = values(e)
+		case rulePkg + ".NotIn":
+			rules.not = values(e)
+		case rulePkg + ".Regex":
+			if pattern, ok := constString(info, arg(0)); ok {
+				rules.patterns = append(rules.patterns, pattern)
+			} else {
+				g.warn(e.Pos(), "the pattern isn't a constant, so it isn't documented")
+			}
+		case rulePkg + ".URLSchemes":
+			rules.format = "uri"
+			extra()
+		case rulePkg + ".UUIDVersion":
+			rules.format = "uuid"
+			extra()
+		case rulePkg + ".Each":
+			if rules.each == nil {
+				rules.each = &fieldRules{}
+			}
+			for _, inner := range e.Args {
+				g.readRule(info, inner, rules.each, false)
+			}
+			// Distinct is written on the items, and says of the list that
+			// no two are the same.
+			rules.distinct = rules.distinct || rules.each.distinct
+		case rulePkg + ".When":
+			for _, inner := range e.Args[1:] {
+				g.readRule(info, inner, rules, true)
+			}
+		case rulePkg + ".Message":
+			g.readRule(info, arg(0), rules, false)
+		default:
+			extra()
+		}
+
+	default:
+		extra()
+	}
+}
+
+func identOf(expr ast.Expr) *ast.Ident {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		return e.Sel
+	}
+
+	return nil
+}
+
+func ruleKey(info *types.Info, call *ast.CallExpr) string {
+	if fn := callee(info, call); fn != nil {
+		return funcKey(fn)
+	}
+
+	return ""
+}
+
+// ruleName names a rule that JSON Schema can't express as Laravel writes
+// rules, such as "unique:Post,slug" or "starts_with:a,b". A rule of the
+// application's own is named by its type or function, such as
+// "rules.Slug".
+func (g *generator) ruleName(info *types.Info, expr ast.Expr) string {
+	expr = ast.Unparen(expr)
+
+	switch e := expr.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return g.symbolName(info.ObjectOf(identOf(e)))
+
+	case *ast.CompositeLit:
+		if named, ok := types.Unalias(info.TypeOf(e)).(*types.Named); ok {
+			return g.symbolName(named.Obj())
+		}
+
+	case *ast.CallExpr:
+		// The rule that methods are chained onto names the chain.
+		if sel, ok := e.Fun.(*ast.SelectorExpr); ok && info.Selections[sel] != nil {
+			return g.ruleName(info, sel.X)
+		}
+		fn := callee(info, e)
+		if fn == nil {
+			// A conversion, such as rule.Func(check) or rules.Lowercase(true).
+			if isNamed(info.TypeOf(e), rulePkg, "Func") {
+				return "custom"
+			}
+			if named, ok := types.Unalias(info.TypeOf(e)).(*types.Named); ok {
+				return g.symbolName(named.Obj())
+			}
+
+			break
+		}
+
+		name := g.symbolName(fn)
+		switch funcKey(fn) {
+		case modelPkg + ".Unique", modelPkg + ".Exists":
+			name = strings.ToLower(fn.Name())
+			if id := calleeIdent(e); id != nil {
+				if instance, ok := info.Instances[id]; ok && instance.TypeArgs.Len() > 0 {
+					return joinRule(name, append([]string{typeName(instance.TypeArgs.At(0))}, g.ruleArgs(info, e)...))
+				}
+			}
+		}
+
+		return joinRule(name, g.ruleArgs(info, e))
+	}
+
+	return "custom"
+}
+
+func joinRule(name string, args []string) string {
+	if len(args) == 0 {
+		return name
+	}
+
+	return name + ":" + strings.Join(args, ",")
+}
+
+// symbolName names a rule's variable, type, or function: Laravel's own in
+// Laravel's spelling, and the application's with its package.
+func (g *generator) symbolName(obj types.Object) string {
+	if obj == nil {
+		return "custom"
+	}
+	if obj.Pkg() == nil {
+		return obj.Name()
+	}
+	if strings.HasPrefix(obj.Pkg().Path(), "go.laravel.com") {
+		return snake(obj.Name())
+	}
+
+	return obj.Pkg().Name() + "." + obj.Name()
+}
+
+// ruleArgs writes a rule's arguments: a constant as its value, another
+// field by its JSON name, and anything else as it is written in the
+// source.
+func (g *generator) ruleArgs(info *types.Info, call *ast.CallExpr) []string {
+	var args []string
+	for _, arg := range call.Args {
+		if value, ok := constValue(info.Types[arg].Value); ok {
+			args = append(args, fmt.Sprint(value))
+			continue
+		}
+		if v := fieldOf(info, arg); v != nil {
+			args = append(args, g.jsonName(info, arg, v))
+			continue
+		}
+		if _, isFunc := ast.Unparen(arg).(*ast.FuncLit); isFunc {
+			continue
+		}
+		args = append(args, types.ExprString(arg))
+	}
+
+	return args
+}
+
+// jsonName returns the JSON name of the field v that &form.Field names.
+func (g *generator) jsonName(info *types.Info, expr ast.Expr, v *types.Var) string {
+	sel := ast.Unparen(ast.Unparen(expr).(*ast.UnaryExpr).X).(*ast.SelectorExpr)
+	owner, _ := strip(info.TypeOf(sel.X))
+	if st, ok := owner.Underlying().(*types.Struct); ok {
+		for _, field := range g.fields(st, request) {
+			if field.v == v {
+				return field.name
+			}
+		}
+	}
+
+	return v.Name()
+}
+
+// untrimmed are the fields that TrimStrings leaves as they are sent.
+var untrimmed = []string{"password", "password_confirmation", "current_password"}
+
+// constrain returns schema with a field's rules applied, as far as JSON
+// Schema can say them. The rest are listed under x-rules.
+func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRules, name string) *spec.Schema {
+	out := *schema
+	if schema.Ref != "" {
+		// A reference can't hold keywords of its own in every tool, so the
+		// rules sit beside it.
+		out = spec.Schema{AllOf: []*spec.Schema{schema}}
+		if component, ok := g.schemas.Get(strings.TrimPrefix(schema.Ref, "#/components/schemas/")); ok && rules.enum != nil && component.Enum != nil {
+			// In lists the values of an enum that the field takes, so the
+			// field's schema is those values rather than the whole enum.
+			out = spec.Schema{Type: component.Type}
+		}
+	}
+	plain := func() bool {
+		return schema.Ref != "" && len(out.AllOf) == 1 && out.Enum == nil && out.Not == nil && out.XRules == nil && out.Items == nil
+	}
+
+	integer := func(n *float64) *int {
+		if n == nil {
+			return nil
+		}
+
+		return new(int(*n))
+	}
+
+	switch kind(t) {
+	case kindString:
+		g.constrainString(&out, rules, name)
+	case kindNumber:
+		out.Minimum, out.Maximum, out.MultipleOf = rules.min, rules.max, rules.multipleOf
+	case kindArray:
+		out.MinItems, out.MaxItems = integer(rules.min), integer(rules.max)
+		if rules.required && out.MinItems == nil {
+			out.MinItems = new(1)
+		}
+		out.UniqueItems = rules.distinct
+		if rules.each != nil && out.Items != nil {
+			inner, _ := strip(t)
+			var elem types.Type
+			switch u := inner.Underlying().(type) {
+			case *types.Slice:
+				elem = u.Elem()
+			case *types.Array:
+				elem = u.Elem()
+			}
+			if elem != nil {
+				out.Items = g.constrain(out.Items, elem, rules.each, name)
+			}
+		}
+	case kindObject:
+		out.MinProperties, out.MaxProperties = integer(rules.min), integer(rules.max)
+		if m, ok := t.Underlying().(*types.Map); ok && rules.each != nil && out.AdditionalProperties != nil {
+			out.AdditionalProperties = g.constrain(out.AdditionalProperties, m.Elem(), rules.each, name)
+		}
+	case kindUpload:
+		// An upload's size is measured in kilobytes, which a schema of the
+		// request's text can't say.
+		if rules.min != nil {
+			out.XRules = append(out.XRules, fmt.Sprintf("min:%g", *rules.min))
+		}
+		if rules.max != nil {
+			out.XRules = append(out.XRules, fmt.Sprintf("max:%g", *rules.max))
+		}
+	}
+
+	if rules.enum != nil {
+		out.Enum = rules.enum
+	}
+	if rules.not != nil {
+		out.Not = &spec.Schema{Enum: rules.not}
+	}
+	out.XRules = append(out.XRules, rules.extra...)
+
+	if plain() {
+		return schema
+	}
+
+	return &out
+}
+
+// constrainString applies the rules of a string field.
+func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name string) {
+	if rules.format != "" {
+		out.Format = rules.format
+	}
+
+	if rules.enum != nil {
+		// The values say how long the text is.
+		return
+	}
+
+	lo, hi := 0, -1
+	if rules.min != nil {
+		lo = int(*rules.min)
+	}
+	if rules.max != nil {
+		hi = int(*rules.max)
+	}
+	if rules.required {
+		lo = max(lo, 1)
+	}
+
+	patterns := slices.Clone(rules.patterns)
+	switch {
+	case g.cfg.ExactLengths || slices.Contains(untrimmed, name):
+		if lo > 0 {
+			out.MinLength = new(lo)
+		}
+		if hi >= 0 {
+			out.MaxLength = new(hi)
+		}
+	default:
+		// Laravel trims the text and then measures it, and reads a blank
+		// field as one that wasn't sent. minLength alone can't reject
+		// what Laravel accepts when the field is required, but maxLength
+		// could: " ab " is within Max(2). So the limit is written as a
+		// pattern that measures the text between the surrounding spaces.
+		if rules.required && lo > 0 {
+			out.MinLength = new(lo)
+		}
+		if hi >= 0 || lo >= 2 {
+			if pattern, ok := trimmedLength(lo, hi, !rules.required); ok {
+				patterns = append([]string{pattern}, patterns...)
+			} else {
+				out.XRules = append(out.XRules, lengthRule(lo, hi))
+			}
+			out.Description = strings.Join(slicesDeleteEmpty([]string{out.Description, lengthSentence(lo, hi)}), "\n\n")
+		}
+	}
+
+	switch len(patterns) {
+	case 0:
+	case 1:
+		out.Pattern = patterns[0]
+	default:
+		for _, pattern := range patterns {
+			out.AllOf = append(out.AllOf, &spec.Schema{Pattern: pattern})
+		}
+	}
+}

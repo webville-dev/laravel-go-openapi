@@ -1,0 +1,133 @@
+package openapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go.laravel.com/config"
+	"go.laravel.com/console"
+)
+
+// generate is the openapi:generate command.
+type generate struct {
+	pkg *Package
+
+	output string
+	stdout bool
+	check  bool
+	strict bool
+}
+
+func (*generate) Name() string { return "openapi:generate" }
+
+func (*generate) Description() string {
+	return "Write the API's OpenAPI document from its routes and handlers"
+}
+
+func (cmd *generate) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&cmd.output, "output", "", "Write the document to this `path` instead of the package's Output")
+	flags.BoolVar(&cmd.stdout, "stdout", false, "Print the document instead of writing it")
+	flags.BoolVar(&cmd.check, "check", false, "Write nothing, and fail if the document on disk is out of date")
+	flags.BoolVar(&cmd.strict, "strict", false, "Fail if any part of the API couldn't be read from the source")
+}
+
+func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
+	root, err := filepath.Abs(config.From(ctx).App.BasePath)
+	if err != nil {
+		return err
+	}
+	settings := cmd.pkg.settings.Load()
+	if settings == nil {
+		return errors.New("openapi: the package isn't installed: list openapi.New() in laravel.Options.Packages")
+	}
+
+	document, warnings, err := cmd.pkg.Generate(root)
+	if err != nil {
+		return err
+	}
+	for _, warning := range warnings {
+		c.Warn(warning)
+	}
+	if cmd.strict && len(warnings) > 0 {
+		parts := "parts"
+		if len(warnings) == 1 {
+			parts = "part"
+		}
+
+		return fmt.Errorf("openapi: %d %s of the API couldn't be read from the source, and --strict allows none", len(warnings), parts)
+	}
+
+	if cmd.stdout {
+		_, err := c.Stdout().Write(document)
+
+		return err
+	}
+
+	path := cmd.output
+	if path == "" {
+		path = settings.Output
+	}
+	shown := path
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+
+	if cmd.check {
+		current, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("openapi: %s doesn't exist: run openapi:generate and commit it", shown)
+		}
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(current, document) {
+			c.Successf("%s is up to date.", shown)
+
+			return nil
+		}
+		c.Line(firstDifference(current, document))
+
+		return fmt.Errorf("openapi: %s is out of date: run openapi:generate and commit it", shown)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, document, 0o644); err != nil {
+		return err
+	}
+	c.Successf("Wrote %s.", shown)
+
+	return nil
+}
+
+// firstDifference shows where the document on disk first differs from the
+// generated one, with the lines around it.
+func firstDifference(current, generated []byte) string {
+	old, updated := strings.Split(string(current), "\n"), strings.Split(string(generated), "\n")
+	at := 0
+	for at < len(old) && at < len(updated) && old[at] == updated[at] {
+		at++
+	}
+
+	var out strings.Builder
+	fmt.Fprintf(&out, "The first difference is at line %d:\n", at+1)
+	for i := max(at-2, 0); i < at; i++ {
+		fmt.Fprintf(&out, "  %s\n", old[i])
+	}
+	for i := at; i < min(at+3, len(old)); i++ {
+		fmt.Fprintf(&out, "- %s\n", old[i])
+	}
+	for i := at; i < min(at+3, len(updated)); i++ {
+		fmt.Fprintf(&out, "+ %s\n", updated[i])
+	}
+
+	return strings.TrimRight(out.String(), "\n")
+}

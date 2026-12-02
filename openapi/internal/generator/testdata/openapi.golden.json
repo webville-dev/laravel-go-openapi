@@ -1,0 +1,1345 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fixture API",
+    "version": "2.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://api.example.com"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Files",
+      "description": "The documents attached to a ticket."
+    },
+    {
+      "name": "Health"
+    },
+    {
+      "name": "Ping"
+    },
+    {
+      "name": "Tickets",
+      "description": "The requests for help that customers open."
+    }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "routes.health",
+        "summary": "Says that the API is up",
+        "tags": [
+          "Health"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ping": {
+      "get": {
+        "tags": [
+          "Ping"
+        ],
+        "responses": {
+          "default": {
+            "description": "The response isn't documented."
+          }
+        }
+      }
+    },
+    "/api/tickets": {
+      "get": {
+        "operationId": "tickets.index",
+        "summary": "Lists a team's tickets, oldest first",
+        "tags": [
+          "Tickets"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team whose tickets to list.\n\nMust be at most 40 characters, not counting surrounding whitespace.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,38}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Keeps the tickets in this status.",
+            "schema": {
+              "$ref": "#/components/schemas/Status"
+            }
+          },
+          {
+            "name": "priorities[]",
+            "in": "query",
+            "description": "Keeps the tickets of these priorities.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Priority"
+              }
+            }
+          },
+          {
+            "name": "created",
+            "in": "query",
+            "description": "Keeps the tickets created in this range.",
+            "style": "deepObject",
+            "explode": true,
+            "schema": {
+              "$ref": "#/components/schemas/Range"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many tickets to list.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The cursor of the page to read, from `next_cursor` or `prev_cursor`. Leave it out for the first page. A page holds 25 items.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketCursorPaginator"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A required query parameter is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request isn't authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "tickets.store",
+        "summary": "Opens a ticket, which is worked on later",
+        "tags": [
+          "Tickets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreTicket"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request isn't authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user isn't allowed to do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/recent": {
+      "get": {
+        "operationId": "tickets.recent",
+        "summary": "Lists the newest tickets without counting them all",
+        "tags": [
+          "Tickets"
+        ],
+        "parameters": [
+          {
+            "name": "p",
+            "in": "query",
+            "description": "The number of the page to read. A page holds 10 items.",
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSimplePaginator"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/stats": {
+      "get": {
+        "operationId": "tickets.stats",
+        "summary": "Counts tickets in ways decided at run time",
+        "tags": [
+          "Tickets"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/export": {
+      "get": {
+        "operationId": "tickets.export",
+        "summary": "Lists every ticket in an envelope",
+        "tags": [
+          "Tickets"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeTicketList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{ticket}": {
+      "get": {
+        "operationId": "tickets.show",
+        "summary": "Shows a ticket and what the user may do with it",
+        "description": "The ticket is found by its reference, not its ID.",
+        "tags": [
+          "Tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "description": "The reference of the ticket.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Ticket"
+                    },
+                    "can_close": {
+                      "type": "boolean"
+                    },
+                    "watchers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "can_close",
+                    "watchers"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource wasn't found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{id}": {
+      "put": {
+        "operationId": "tickets.update",
+        "summary": "Changes a ticket",
+        "tags": [
+          "Tickets"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTicket"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource wasn't found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "tickets.update.patch",
+        "summary": "Changes a ticket",
+        "tags": [
+          "Tickets"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTicket"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource wasn't found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{ticket}/close": {
+      "post": {
+        "operationId": "tickets.close",
+        "summary": "Closes a ticket",
+        "description": "Deprecated: update the ticket's status instead.",
+        "tags": [
+          "Tickets"
+        ],
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "description": "The ID of the ticket.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "The resource wasn't found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{ticket}/name": {
+      "put": {
+        "operationId": "tickets.rename",
+        "summary": "Renames a ticket, with rules that depend on the request",
+        "tags": [
+          "Tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Dynamic"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeString"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/readme": {
+      "get": {
+        "operationId": "files.readme",
+        "summary": "Describes the documents in plain text",
+        "tags": [
+          "Files"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/files/{file}": {
+      "get": {
+        "operationId": "files.download",
+        "summary": "Sends a document's bytes",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "Found"
+          },
+          "404": {
+            "description": "The resource wasn't found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tickets/{ticket}/files": {
+      "post": {
+        "operationId": "files.store",
+        "summary": "Attaches documents to a ticket",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreFiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/File"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Address": {
+        "description": "Where to send an engineer.",
+        "type": "object",
+        "properties": {
+          "street": {
+            "description": "Must be at most 255 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,253}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+            "minLength": 1
+          },
+          "country": {
+            "description": "Must be exactly 2 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0][\\s\\S]{0,0}[^\\s\\x85\\xA0][\\s\\x85\\xA0]*$",
+            "minLength": 2
+          }
+        },
+        "required": [
+          "street",
+          "country"
+        ]
+      },
+      "Dynamic": {
+        "description": "Has rules that depend on the request.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          }
+        }
+      },
+      "EnvelopeString": {
+        "description": "Wraps a value in a data key.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "EnvelopeTicketList": {
+        "description": "Wraps a value in a data key.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "Error": {
+        "description": "An error, as Laravel renders it for an API client.",
+        "type": "object",
+        "properties": {
+          "message": {
+            "description": "What went wrong, such as \"Not Found\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "File": {
+        "description": "A stored document.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "description": "The document's size in bytes.",
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Priority": {
+        "description": "Ranks a ticket.\n\n- `1`: For a ticket that can wait.\n- `2`: For most tickets.\n- `3`: For a ticket that can't wait.",
+        "type": "integer",
+        "enum": [
+          1,
+          2,
+          3
+        ]
+      },
+      "Range": {
+        "description": "A span of days.",
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "Status": {
+        "description": "Whether a ticket still needs work.",
+        "type": "string",
+        "enum": [
+          "open",
+          "closed"
+        ]
+      },
+      "StoreFiles": {
+        "description": "Attaches documents to a ticket.",
+        "type": "object",
+        "properties": {
+          "files": {
+            "description": "The documents, of up to 5 MB each.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "x-rules": [
+                "max:5120",
+                "mimes:pdf,png"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3
+          },
+          "note": {
+            "description": "Says what the documents are.\n\nMust be at most 200 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[\\s\\S]{0,200}[\\s\\x85\\xA0]*$"
+          },
+          "labels": {
+            "description": "File the documents, each label once.",
+            "type": "array",
+            "items": {
+              "description": "Must be at most 20 characters, not counting surrounding whitespace.",
+              "type": "string",
+              "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,18}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+              "minLength": 1
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "files"
+        ]
+      },
+      "StoreTicket": {
+        "description": "Opens a ticket.",
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Where the answer goes.",
+            "type": "string",
+            "format": "email",
+            "minLength": 1,
+            "x-rules": [
+              "unique:users,email"
+            ]
+          },
+          "website": {
+            "description": "The customer's site.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "subject": {
+            "description": "Says what is wrong in a line.\n\nMust be 5 to 120 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0][\\s\\S]{3,118}[^\\s\\x85\\xA0][\\s\\x85\\xA0]*$",
+            "minLength": 5
+          },
+          "reference": {
+            "description": "The customer's own code for the ticket.",
+            "type": "string",
+            "format": "uuid",
+            "x-rules": [
+              "starts_with:a,b"
+            ]
+          },
+          "priority": {
+            "type": "integer",
+            "enum": [
+              1,
+              3
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 99
+          },
+          "discount": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "minimum": 0,
+            "maximum": 0.5,
+            "multipleOf": 0.05
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "minItems": 1,
+            "maxItems": 10
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "description": "Must be at most 20 characters, not counting surrounding whitespace.",
+              "type": "string",
+              "pattern": "^[\\s\\x85\\xA0]*[\\s\\S]{0,20}[\\s\\x85\\xA0]*$"
+            },
+            "maxProperties": 3
+          },
+          "password": {
+            "description": "Protects the ticket. It is never trimmed.",
+            "type": "string",
+            "format": "password",
+            "minLength": 12,
+            "maxLength": 72,
+            "x-rules": [
+              "password"
+            ]
+          },
+          "code": {
+            "description": "Must be exactly 6 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "allOf": [
+              {
+                "pattern": "^[\\s\\x85\\xA0]*(?:[^\\s\\x85\\xA0][\\s\\S]{4,4}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$"
+              },
+              {
+                "pattern": "^[A-Z0-9]+$"
+              }
+            ],
+            "not": {
+              "enum": [
+                "AAAAAA",
+                "000000"
+              ]
+            }
+          },
+          "nickname": {
+            "type": "string",
+            "x-rules": [
+              "when:required",
+              "when:min:2",
+              "rules.Slug",
+              "rules.NoProfanity",
+              "rules.Longer:3",
+              "custom"
+            ]
+          },
+          "notify": {
+            "type": "boolean"
+          },
+          "address": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "billing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "budget": {
+            "description": "An exact decimal number, sent as a string so that no digit is lost.",
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?\\d+(\\.\\d+)?$"
+          },
+          "assignee_id": {
+            "type": "integer",
+            "format": "int64",
+            "x-rules": [
+              "exists:User"
+            ]
+          },
+          "notes": {
+            "description": "Must be at least 10 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*(?:[^\\s\\x85\\xA0][\\s\\S]{8,}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$"
+          }
+        },
+        "required": [
+          "email",
+          "subject",
+          "priority",
+          "quantity",
+          "scores",
+          "password"
+        ]
+      },
+      "Ticket": {
+        "description": "A request for help.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reference": {
+            "description": "The code that customers quote, such as \"TCK-1042\".",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "total": {
+            "description": "What the work cost.\n\nAn exact decimal number, sent as a string so that no digit is lost.",
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?\\d+(\\.\\d+)?$"
+          },
+          "due_on": {
+            "description": "The day the ticket should be closed by.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "meta": {
+            "description": "Whatever the integration that opened the ticket sent.",
+            "type": "object"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assignee": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "subject",
+          "priority",
+          "status",
+          "total",
+          "due_on",
+          "meta",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "TicketCursorPaginator": {
+        "description": "A page of results, with the cursors of the pages before and after it.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "description": "The items on this page.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
+            }
+          },
+          "path": {
+            "description": "The URL of the list without its cursor.",
+            "type": "string"
+          },
+          "per_page": {
+            "type": "integer"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page, or null when no more follow.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_page_url": {
+            "description": "The URL of the next page, or null when no more follow.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prev_cursor": {
+            "description": "The cursor of the previous page, or null on the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prev_page_url": {
+            "description": "The URL of the previous page, or null on the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "path",
+          "per_page",
+          "next_cursor",
+          "next_page_url",
+          "prev_cursor",
+          "prev_page_url"
+        ]
+      },
+      "TicketSimplePaginator": {
+        "description": "A page of results, with links to the pages before and after it.",
+        "type": "object",
+        "properties": {
+          "current_page": {
+            "type": "integer"
+          },
+          "current_page_url": {
+            "type": "string"
+          },
+          "data": {
+            "description": "The items on this page.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
+            }
+          },
+          "first_page_url": {
+            "type": "string"
+          },
+          "from": {
+            "description": "The position of the page's first item, or null when the page is empty.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "next_page_url": {
+            "description": "The URL of the next page, or null when no more follow.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The URL of the list without its page.",
+            "type": "string"
+          },
+          "per_page": {
+            "type": "integer"
+          },
+          "prev_page_url": {
+            "description": "The URL of the previous page, or null on the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "The position of the page's last item, or null when the page is empty.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "current_page",
+          "current_page_url",
+          "data",
+          "first_page_url",
+          "from",
+          "next_page_url",
+          "path",
+          "per_page",
+          "prev_page_url",
+          "to"
+        ]
+      },
+      "UpdateTicket": {
+        "description": "Changes the fields a request sends.",
+        "type": "object",
+        "properties": {
+          "subject": {
+            "description": "Must be at most 120 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,118}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+            "minLength": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          }
+        }
+      },
+      "User": {
+        "description": "A member of the support team.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ]
+      },
+      "ValidationError": {
+        "description": "The fields that failed validation, as Laravel renders them for an API client.",
+        "type": "object",
+        "properties": {
+          "message": {
+            "description": "The first message, and how many more there are.",
+            "type": "string"
+          },
+          "errors": {
+            "description": "Each invalid field's messages, by the field's path, such as `tags.0`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "message",
+          "errors"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "description": "Send the API token in the Authorization header: `Authorization: Bearer <token>`.",
+        "scheme": "bearer"
+      },
+      "sessionAuth": {
+        "type": "apiKey",
+        "description": "The session cookie that logging in sets.",
+        "in": "cookie",
+        "name": "laravel_session"
+      }
+    }
+  }
+}

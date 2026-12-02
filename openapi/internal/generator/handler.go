@@ -1,0 +1,897 @@
+package generator
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.laravel.com/web"
+
+	"github.com/example/laravel-openapi/internal/spec"
+)
+
+const (
+	webPkg        = "go.laravel.com/web"
+	modelPkg      = "go.laravel.com/model"
+	authPkg       = "go.laravel.com/auth"
+	validationPkg = "go.laravel.com/validation"
+	rulePkg       = "go.laravel.com/validation/rule"
+	paginationPkg = "go.laravel.com/pagination"
+
+	// maxDepth is how many of the application's own functions a handler is
+	// followed through.
+	maxDepth = 8
+)
+
+// builder documents one operation from its handler.
+type builder struct {
+	g     *generator
+	route web.Route
+	op    *spec.Operation
+
+	// params are the path parameters, by name.
+	params map[string]*spec.Parameter
+	// status holds what the handler answers with, by status code.
+	status map[int]*outcome
+	// page is the handler's r.Page call, which becomes a page or cursor
+	// parameter once the responses say which.
+	page *paging
+	// following are the functions being walked, so recursion ends.
+	following []*types.Func
+}
+
+// outcome is the responses of one status.
+type outcome struct {
+	description string
+	// content holds each distinct body by media type.
+	content map[string][]*spec.Schema
+	// implied marks an error that the framework answers with, which an
+	// explicit response of the same status replaces.
+	implied bool
+}
+
+type paging struct {
+	name string
+	size int64
+}
+
+// frame is one function being walked.
+type frame struct {
+	decl funcDecl
+	// args are the caller's arguments for the function's parameters, so a
+	// helper such as respond(value any) documents the value it was given.
+	args map[*types.Var]argument
+	// typeArgs are the caller's type arguments.
+	typeArgs map[*types.TypeParam]types.Type
+	// assigned are the local variables assigned once, with the expression.
+	assigned map[types.Object]ast.Expr
+	// statuses are the statuses that WithStatus gives responses, by the
+	// call that builds the response.
+	statuses map[*ast.CallExpr]int
+	// status replaces the success status of every response the function
+	// builds, when the caller chained WithStatus onto the call.
+	status int
+}
+
+type argument struct {
+	expr ast.Expr
+	in   *frame
+}
+
+func (f *frame) info() *types.Info { return f.decl.pkg.TypesInfo }
+
+// walk reads the body of a function for what it does with the request and
+// which responses it builds, following the application's own functions.
+func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status int) {
+	fn, _ := decl.pkg.TypesInfo.Defs[decl.decl.Name].(*types.Func)
+	if fn == nil || slices.Contains(b.following, fn) || len(b.following) >= maxDepth {
+		return
+	}
+	b.following = append(b.following, fn)
+	defer func() { b.following = b.following[:len(b.following)-1] }()
+
+	f := &frame{
+		decl:     decl,
+		args:     map[*types.Var]argument{},
+		typeArgs: map[*types.TypeParam]types.Type{},
+		assigned: map[types.Object]ast.Expr{},
+		statuses: map[*ast.CallExpr]int{},
+		status:   status,
+	}
+	if call != nil {
+		b.bind(f, fn, call, caller)
+	}
+	f.collect()
+
+	ast.Inspect(decl.decl.Body, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			b.call(f, call)
+		}
+
+		return true
+	})
+}
+
+// bind records the caller's arguments and type arguments.
+func (b *builder) bind(f *frame, fn *types.Func, call *ast.CallExpr, caller *frame) {
+	sig := fn.Signature()
+	for i := range sig.Params().Len() {
+		if i < len(call.Args) && (!sig.Variadic() || i < sig.Params().Len()-1) {
+			f.args[sig.Params().At(i)] = argument{call.Args[i], caller}
+		}
+	}
+
+	if id := calleeIdent(call); id != nil {
+		if instance, ok := caller.info().Instances[id]; ok && sig.TypeParams() != nil {
+			for i := range sig.TypeParams().Len() {
+				f.typeArgs[sig.TypeParams().At(i)] = caller.resolve(instance.TypeArgs.At(i))
+			}
+		}
+	}
+}
+
+// collect finds the variables assigned once and the statuses that
+// WithStatus sets, before the calls are read.
+func (f *frame) collect() {
+	counts := map[types.Object]int{}
+	assign := func(name ast.Expr, value ast.Expr) {
+		id, ok := name.(*ast.Ident)
+		if !ok {
+			return
+		}
+		obj := f.info().ObjectOf(id)
+		if obj == nil {
+			return
+		}
+		counts[obj]++
+		f.assigned[obj] = value
+	}
+
+	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.AssignStmt:
+			for i, name := range node.Lhs {
+				var value ast.Expr
+				if len(node.Lhs) == len(node.Rhs) {
+					value = node.Rhs[i]
+				}
+				assign(name, value)
+			}
+		case *ast.ValueSpec:
+			for i, name := range node.Names {
+				var value ast.Expr
+				if len(node.Names) == len(node.Values) {
+					value = node.Values[i]
+				}
+				assign(name, value)
+			}
+		}
+
+		return true
+	})
+	for obj, count := range counts {
+		if count != 1 || f.assigned[obj] == nil {
+			delete(f.assigned, obj)
+		}
+	}
+
+	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		if fn := callee(f.info(), call); fn == nil || funcKey(fn) != webPkg+".Response.WithStatus" {
+			return true
+		}
+		status, ok := constInt(f.info(), call.Args[0])
+		if !ok {
+			return true
+		}
+		if base := f.responseSource(call.Fun.(*ast.SelectorExpr).X); base != nil {
+			// The outermost WithStatus is read first, and is the one that
+			// the response keeps.
+			if _, set := f.statuses[base]; !set {
+				f.statuses[base] = int(status)
+			}
+		}
+
+		return true
+	})
+}
+
+// responseSource returns the call that builds the response that expr
+// holds, through the methods chained onto it and a variable it was
+// assigned to.
+func (f *frame) responseSource(expr ast.Expr) *ast.CallExpr {
+	for range 16 {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			value, ok := f.assigned[f.info().ObjectOf(e)]
+			if !ok {
+				return nil
+			}
+			expr = value
+		case *ast.CallExpr:
+			fn := callee(f.info(), e)
+			if fn == nil || !strings.HasPrefix(funcKey(fn), webPkg+".Response.") {
+				return e
+			}
+			expr = e.Fun.(*ast.SelectorExpr).X
+		default:
+			return nil
+		}
+	}
+
+	return nil
+}
+
+// resolve replaces the function's type parameters in t with the caller's
+// type arguments.
+func (f *frame) resolve(t types.Type) types.Type {
+	if f == nil || len(f.typeArgs) == 0 || t == nil {
+		return t
+	}
+
+	switch t := t.(type) {
+	case *types.TypeParam:
+		if arg, ok := f.typeArgs[t]; ok {
+			return arg
+		}
+	case *types.Pointer:
+		return types.NewPointer(f.resolve(t.Elem()))
+	case *types.Slice:
+		return types.NewSlice(f.resolve(t.Elem()))
+	case *types.Map:
+		return types.NewMap(f.resolve(t.Key()), f.resolve(t.Elem()))
+	case *types.Named:
+		if t.TypeArgs() == nil {
+			return t
+		}
+		args := make([]types.Type, t.TypeArgs().Len())
+		for i := range args {
+			args[i] = f.resolve(t.TypeArgs().At(i))
+		}
+		if instance, err := types.Instantiate(nil, t.Origin(), args, false); err == nil {
+			return instance
+		}
+	}
+
+	return t
+}
+
+// typeOf returns the type of expr, looking through a parameter to the
+// caller's argument when the parameter's own type says nothing, as any
+// does.
+func (f *frame) typeOf(expr ast.Expr) types.Type {
+	expr = ast.Unparen(expr)
+	if id, ok := expr.(*ast.Ident); ok {
+		if v, ok := f.info().ObjectOf(id).(*types.Var); ok {
+			if arg, ok := f.args[v]; ok && arg.in != nil && isOpen(v.Type()) {
+				return arg.in.typeOf(arg.expr)
+			}
+		}
+	}
+
+	return f.resolve(f.info().TypeOf(expr))
+}
+
+// isOpen reports whether t is an interface or a type parameter, whose
+// value's type only the caller knows.
+func isOpen(t types.Type) bool {
+	if _, ok := t.(*types.TypeParam); ok {
+		return true
+	}
+
+	return types.IsInterface(t)
+}
+
+// result returns the type of call's first result.
+func (f *frame) result(call *ast.CallExpr) types.Type {
+	t := f.info().TypeOf(call)
+	if tuple, ok := t.(*types.Tuple); ok {
+		if tuple.Len() == 0 {
+			return nil
+		}
+		t = tuple.At(0).Type()
+	}
+
+	return f.resolve(t)
+}
+
+// calleeIdent returns the identifier that names the function call calls.
+func calleeIdent(call *ast.CallExpr) *ast.Ident {
+	fun := ast.Unparen(call.Fun)
+	switch indexed := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(indexed.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(indexed.X)
+	}
+
+	switch fun := fun.(type) {
+	case *ast.Ident:
+		return fun
+	case *ast.SelectorExpr:
+		return fun.Sel
+	}
+
+	return nil
+}
+
+// callee returns the function or method that call calls, or nil when it
+// calls a function value or converts a type.
+func callee(info *types.Info, call *ast.CallExpr) *types.Func {
+	id := calleeIdent(call)
+	if id == nil {
+		return nil
+	}
+	fn, _ := info.Uses[id].(*types.Func)
+
+	return fn
+}
+
+// funcKey names fn by its package and receiver, such as
+// "go.laravel.com/web.Request.Validate".
+func funcKey(fn *types.Func) string {
+	fn = fn.Origin()
+	if fn.Pkg() == nil {
+		return fn.Name()
+	}
+
+	key := fn.Pkg().Path() + "."
+	if recv := fn.Signature().Recv(); recv != nil {
+		t := recv.Type()
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		if named, ok := types.Unalias(t).(*types.Named); ok {
+			key += named.Obj().Name() + "."
+		}
+	}
+
+	return key + fn.Name()
+}
+
+func constInt(info *types.Info, expr ast.Expr) (int64, bool) {
+	value := info.Types[expr].Value
+	if value == nil || value.Kind() != constant.Int {
+		return 0, false
+	}
+
+	return constant.Int64Val(value)
+}
+
+func constString(info *types.Info, expr ast.Expr) (string, bool) {
+	value := info.Types[expr].Value
+	if value == nil || value.Kind() != constant.String {
+		return "", false
+	}
+
+	return constant.StringVal(value), true
+}
+
+// call documents what one call in a handler says about the operation.
+func (b *builder) call(f *frame, call *ast.CallExpr) {
+	fn := callee(f.info(), call)
+	if fn == nil {
+		return
+	}
+	arg := func(i int) ast.Expr {
+		if i < len(call.Args) {
+			return call.Args[i]
+		}
+
+		return nil
+	}
+
+	switch key := funcKey(fn); key {
+	case webPkg + ".Request.Validate", webPkg + ".Request.ValidateIn":
+		b.body(f.result(call), call.Pos(), true)
+	case webPkg + ".Request.ValidateInto":
+		b.body(pointee(f, arg(0)), call.Pos(), true)
+	case webPkg + ".Request.ValidateInInto":
+		b.body(pointee(f, arg(1)), call.Pos(), true)
+	case webPkg + ".Request.Bind":
+		b.body(f.result(call), call.Pos(), false)
+	case webPkg + ".Request.BindInto":
+		b.body(pointee(f, arg(0)), call.Pos(), false)
+
+	case webPkg + ".Request.Query":
+		b.query(f.result(call), nil, call.Pos())
+	case webPkg + ".Request.QueryInto":
+		b.query(pointee(f, arg(0)), f.defaults(arg(0)), call.Pos())
+	case webPkg + ".Request.Page":
+		b.paginate(f, "", arg(0))
+	case webPkg + ".Request.PageNamed":
+		name, _ := constString(f.info(), arg(0))
+		b.paginate(f, name, arg(1))
+
+	case webPkg + ".Request.PathInt":
+		if p := b.param(f, arg(0), "r.PathInt"); p != nil {
+			p.Schema = &spec.Schema{Type: "integer", Format: "int64"}
+		}
+		b.implied(http.StatusNotFound)
+	case modelPkg + ".FromRoute", modelPkg + ".Builder.FromRoute":
+		b.bound(f, call, arg(1), nil)
+	case modelPkg + ".FromRouteBy", modelPkg + ".Builder.FromRouteBy":
+		b.bound(f, call, arg(1), arg(2))
+
+	case webPkg + ".JSON":
+		b.respond(f, call, http.StatusOK, "application/json", arg(0))
+	case webPkg + ".Created":
+		b.respond(f, call, http.StatusCreated, "application/json", arg(0))
+	case webPkg + ".NoContent":
+		b.respond(f, call, http.StatusNoContent, "", nil)
+	case webPkg + ".Text":
+		b.respond(f, call, http.StatusOK, "text/plain", nil)
+	case webPkg + ".HTML":
+		b.respond(f, call, http.StatusOK, "text/html", nil)
+	case webPkg + ".Redirect", webPkg + ".RedirectRoute", webPkg + ".Back":
+		b.respond(f, call, http.StatusFound, "", nil)
+	case webPkg + ".File", webPkg + ".Download", webPkg + ".Attachment", webPkg + ".StreamDownload":
+		b.respond(f, call, http.StatusOK, "application/octet-stream", nil)
+
+	case webPkg + ".Abort", webPkg + ".Abortf", webPkg + ".Errorf":
+		status, ok := constInt(f.info(), arg(0))
+		if !ok {
+			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
+			return
+		}
+		b.fail(int(status))
+	case webPkg + ".Invalid", webPkg + ".InvalidErrors":
+		b.implied(http.StatusUnprocessableEntity)
+	case authPkg + ".Authorize":
+		b.implied(http.StatusForbidden)
+
+	default:
+		if strings.HasPrefix(key, "go.laravel.com") {
+			return
+		}
+		if decl, ok := b.g.funcs[fn.Origin()]; ok && followed(fn) {
+			b.walk(decl, call, f, f.statuses[call])
+		}
+	}
+}
+
+// followed reports whether one of the application's functions can say
+// something about the operation: it takes the request, or it returns a
+// response or an error.
+func followed(fn *types.Func) bool {
+	sig := fn.Signature()
+	for i := range sig.Params().Len() {
+		if isNamed(sig.Params().At(i).Type(), webPkg, "Request") {
+			return true
+		}
+	}
+	for i := range sig.Results().Len() {
+		t := sig.Results().At(i).Type()
+		if isNamed(t, webPkg, "Response") || t.String() == "error" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isNamed reports whether t, or what it points to, is the named type.
+func isNamed(t types.Type, pkg, name string) bool {
+	if t == nil {
+		return false
+	}
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkg && named.Obj().Name() == name
+}
+
+// pointee returns the type that the pointer expr points to.
+func pointee(f *frame, expr ast.Expr) types.Type {
+	if expr == nil {
+		return nil
+	}
+	t := f.typeOf(expr)
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+		return ptr.Elem()
+	}
+
+	return t
+}
+
+// defaults returns the values that the handler gave the fields of the
+// struct that expr points to, before the query string was read into it.
+func (f *frame) defaults(expr ast.Expr) map[string]any {
+	unary, ok := ast.Unparen(expr).(*ast.UnaryExpr)
+	if !ok || unary.Op != token.AND {
+		return nil
+	}
+	value := ast.Unparen(unary.X)
+	if id, ok := value.(*ast.Ident); ok {
+		value = f.assigned[f.info().ObjectOf(id)]
+	}
+	lit, ok := value.(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+
+	defaults := map[string]any{}
+	for _, element := range lit.Elts {
+		pair, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		name, ok := pair.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if value, ok := constValue(f.info().Types[pair.Value].Value); ok {
+			defaults[name.Name] = value
+		}
+	}
+
+	return defaults
+}
+
+// constValue returns a constant as the JSON value it encodes to.
+func constValue(value constant.Value) (any, bool) {
+	if value == nil {
+		return nil, false
+	}
+
+	switch value.Kind() {
+	case constant.String:
+		return constant.StringVal(value), true
+	case constant.Bool:
+		return constant.BoolVal(value), true
+	case constant.Int:
+		if n, exact := constant.Int64Val(value); exact {
+			return n, true
+		}
+	case constant.Float:
+		n, _ := constant.Float64Val(value)
+		return n, true
+	}
+
+	return nil, false
+}
+
+// body documents the request body that the handler reads into t.
+func (b *builder) body(t types.Type, at token.Pos, validated bool) {
+	if t == nil {
+		return
+	}
+	b.implied(http.StatusUnprocessableEntity)
+	if b.op.RequestBody != nil {
+		b.g.warn(at, "the handler reads the request body more than once: only the first form is documented")
+		return
+	}
+
+	if _, ok := t.Underlying().(*types.Struct); !ok {
+		b.g.warn(at, fmt.Sprintf("the request body is read into %s, which isn't a struct: its schema accepts any value", typeName(t)))
+	}
+	if validated && hasMethod(t, "Authorize") {
+		b.implied(http.StatusForbidden)
+	}
+
+	media := "application/json"
+	if b.g.hasUpload(t, map[types.Type]bool{}) {
+		media = "multipart/form-data"
+	}
+	content := spec.NewMap[*spec.MediaType]()
+	content.Set(media, &spec.MediaType{Schema: b.g.schema(t, request, at)})
+	b.op.RequestBody = &spec.RequestBody{Required: true, Content: content}
+}
+
+func hasMethod(t types.Type, name string) bool {
+	obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(t), true, nil, name)
+	_, ok := obj.(*types.Func)
+
+	return ok
+}
+
+// query documents the query string parameters that the handler reads into
+// t. A parameter that fails its rules is dropped unless it is required, so
+// only a required one can fail the request.
+func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
+	if t == nil {
+		return
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		b.g.warn(at, fmt.Sprintf("the query string is read into %s, which isn't a struct: its parameters aren't documented", typeName(t)))
+		return
+	}
+	if hasMethod(t, "Authorize") {
+		b.implied(http.StatusForbidden)
+	}
+
+	rules := b.g.rulesOf(t)
+	for _, field := range b.g.fields(st, request) {
+		schema, required := b.g.property(field, request, rules)
+		if value, ok := defaults[field.v.Name()]; ok {
+			copied := *schema
+			copied.Default = value
+			schema = &copied
+		}
+
+		p := &spec.Parameter{Name: field.name, In: "query", Required: required, Schema: schema}
+		// The description reads better beside the parameter's name than
+		// inside its schema.
+		copied := *schema
+		p.Description, copied.Description = copied.Description, ""
+		p.Schema = &copied
+		switch kind(field.v.Type()) {
+		case kindArray:
+			p.Name += "[]"
+		case kindObject:
+			p.Style, p.Explode = "deepObject", new(true)
+		}
+		if required {
+			b.implied(http.StatusBadRequest)
+		}
+		b.op.Parameters = append(b.op.Parameters, p)
+	}
+}
+
+func (b *builder) paginate(f *frame, name string, size ast.Expr) {
+	b.page = &paging{name: name}
+	if size != nil {
+		b.page.size, _ = constInt(f.info(), size)
+	}
+}
+
+// param returns the path parameter that the constant expr names.
+func (b *builder) param(f *frame, expr ast.Expr, reader string) *spec.Parameter {
+	if expr == nil {
+		return nil
+	}
+	name, ok := constString(f.info(), expr)
+	if !ok {
+		// A helper that takes the name is given it by its caller.
+		if id, isIdent := ast.Unparen(expr).(*ast.Ident); isIdent {
+			if v, isVar := f.info().ObjectOf(id).(*types.Var); isVar {
+				if arg, bound := f.args[v]; bound && arg.in != nil {
+					return b.param(arg.in, arg.expr, reader)
+				}
+			}
+		}
+		b.g.warn(expr.Pos(), fmt.Sprintf("the parameter that %s reads isn't a constant, so its type isn't documented", reader))
+
+		return nil
+	}
+
+	p := b.params[name]
+	if p == nil {
+		b.g.warn(expr.Pos(), fmt.Sprintf("%s reads the parameter %q, which the route %s doesn't have", reader, name, b.route.URI))
+	}
+
+	return p
+}
+
+// bound documents a path parameter that finds a model: its type is the
+// type of the column it is matched against.
+func (b *builder) bound(f *frame, call *ast.CallExpr, name, column ast.Expr) {
+	b.implied(http.StatusNotFound)
+	p := b.param(f, name, "model.FromRoute")
+	if p == nil {
+		return
+	}
+
+	model := f.result(call)
+	if model == nil {
+		return
+	}
+	by := cmp.Or(b.route.Fields[p.Name], b.g.routeKey(model))
+	if column != nil {
+		by, _ = constString(f.info(), column)
+	}
+	st, ok := model.Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+
+	for _, field := range b.g.fields(st, response) {
+		if columnOf(field) == cmp.Or(by, "id") {
+			p.Schema = b.g.schema(field.v.Type(), request, call.Pos())
+			break
+		}
+	}
+	if by == "" || by == "id" {
+		by = "ID"
+	}
+	p.Description = fmt.Sprintf("The %s of the %s.", by, strings.ToLower(typeName(model)))
+}
+
+// routeKey returns the column that a model's RouteKeyName method names,
+// when the method returns a constant.
+func (g *generator) routeKey(model types.Type) string {
+	obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(model), true, nil, "RouteKeyName")
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return ""
+	}
+	decl, ok := g.funcs[fn.Origin()]
+	if !ok {
+		return ""
+	}
+
+	name := ""
+	ast.Inspect(decl.decl.Body, func(node ast.Node) bool {
+		if ret, ok := node.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+			name, _ = constString(decl.pkg.TypesInfo, ret.Results[0])
+		}
+
+		return true
+	})
+
+	return name
+}
+
+// columnOf returns the database column that a model's field is stored in.
+func columnOf(field field) string {
+	if name, _, _ := strings.Cut(field.tag.Get("db"), ","); name != "" {
+		return name
+	}
+
+	return snake(field.v.Name())
+}
+
+// respond documents a response that the handler builds.
+func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string, value ast.Expr) {
+	if override := cmp.Or(f.statuses[call], f.status); override != 0 {
+		status = override
+	}
+
+	var schema *spec.Schema
+	switch {
+	case value != nil:
+		schema = b.g.valueSchema(f, value)
+	case media == "text/plain" || media == "text/html":
+		schema = &spec.Schema{Type: "string"}
+	case media != "":
+		schema = &spec.Schema{Type: "string", Format: "binary"}
+	}
+	if status == http.StatusNoContent || status == http.StatusNotModified {
+		media, schema = "", nil
+	}
+
+	out := b.outcome(status, false)
+	if media == "" {
+		return
+	}
+	encoded, _ := json.Marshal(schema)
+	for _, other := range out.content[media] {
+		if existing, _ := json.Marshal(other); string(existing) == string(encoded) {
+			return
+		}
+	}
+	out.content[media] = append(out.content[media], schema)
+}
+
+// fail documents an error that the handler answers with itself.
+func (b *builder) fail(status int) {
+	if status < 400 {
+		b.outcome(status, false)
+		return
+	}
+	b.outcome(status, false).content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
+}
+
+// implied documents an error that the framework answers with on the
+// handler's behalf, such as the 422 of a failed validation.
+func (b *builder) implied(status int) {
+	if _, ok := b.status[status]; ok {
+		return
+	}
+	b.outcome(status, true).content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
+}
+
+func (b *builder) outcome(status int, implied bool) *outcome {
+	out := b.status[status]
+	if out == nil || (out.implied && !implied) {
+		out = &outcome{content: map[string][]*spec.Schema{}, implied: implied}
+		b.status[status] = out
+	}
+
+	return out
+}
+
+var descriptions = map[int]string{
+	http.StatusBadRequest:          "A required query parameter is missing or invalid.",
+	http.StatusUnauthorized:        "The request isn't authenticated.",
+	http.StatusForbidden:           "The user isn't allowed to do this.",
+	http.StatusNotFound:            "The resource wasn't found.",
+	http.StatusUnprocessableEntity: "The request body failed validation.",
+	http.StatusTooManyRequests:     "Too many requests.",
+}
+
+// finish writes the parameters and responses that the walk found.
+func (b *builder) finish(read bool) {
+	if slices.ContainsFunc(b.route.Middleware, func(name string) bool { return strings.Contains(name, "Throttle") }) {
+		b.implied(http.StatusTooManyRequests)
+	}
+
+	if b.page != nil {
+		b.op.Parameters = append(b.op.Parameters, b.pageParameter())
+	}
+
+	succeeds := false
+	for _, status := range slices.Sorted(func(yield func(int) bool) {
+		for status := range b.status {
+			if !yield(status) {
+				return
+			}
+		}
+	}) {
+		out := b.status[status]
+		succeeds = succeeds || status < 400
+		res := &spec.Response{Description: cmp.Or(descriptions[status], http.StatusText(status), "Response")}
+		for _, media := range slices.Sorted(func(yield func(string) bool) {
+			for media := range out.content {
+				if !yield(media) {
+					return
+				}
+			}
+		}) {
+			schemas := out.content[media]
+			schema := schemas[0]
+			if len(schemas) > 1 {
+				schema = &spec.Schema{OneOf: schemas}
+			}
+			if res.Content == nil {
+				res.Content = spec.NewMap[*spec.MediaType]()
+			}
+			res.Content.Set(media, &spec.MediaType{Schema: schema})
+		}
+		b.op.Responses.Set(strconv.Itoa(status), res)
+	}
+
+	if !succeeds {
+		if read {
+			b.g.warn(token.NoPos, "no response could be read from the handler: its successful response is undocumented")
+		}
+		b.op.Responses.Set("default", &spec.Response{Description: "The response isn't documented."})
+	}
+}
+
+// pageParameter documents the query parameter that r.Page reads: a cursor
+// when the handler answers with a cursor paginator, or else a page number.
+func (b *builder) pageParameter() *spec.Parameter {
+	cursor := false
+	for _, out := range b.status {
+		for _, schemas := range out.content {
+			for _, schema := range schemas {
+				cursor = cursor || strings.HasSuffix(schema.Ref, "CursorPaginator")
+			}
+		}
+	}
+
+	perPage := ""
+	if b.page.size > 0 {
+		perPage = fmt.Sprintf(" A page holds %d items.", b.page.size)
+	}
+	if cursor {
+		return &spec.Parameter{
+			Name:        cmp.Or(b.page.name, "cursor"),
+			In:          "query",
+			Description: "The cursor of the page to read, from `next_cursor` or `prev_cursor`. Leave it out for the first page." + perPage,
+			Schema:      &spec.Schema{Type: "string"},
+		}
+	}
+
+	return &spec.Parameter{
+		Name:        cmp.Or(b.page.name, "page"),
+		In:          "query",
+		Description: "The number of the page to read." + perPage,
+		Schema:      &spec.Schema{Type: "integer", Minimum: new(1.0), Default: 1},
+	}
+}
