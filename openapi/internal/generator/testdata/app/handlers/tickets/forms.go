@@ -26,6 +26,8 @@ type Filters struct {
 	Created Range `json:"created"`
 	// Limit is how many tickets to list.
 	Limit int `json:"limit"`
+	// Search keeps the tickets whose subject holds this text.
+	Search string `json:"search"`
 }
 
 // Range is a span of days.

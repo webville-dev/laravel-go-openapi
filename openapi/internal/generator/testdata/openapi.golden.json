@@ -89,41 +89,53 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Keeps the tickets in this status.",
+            "description": "Keeps the tickets in this status.\n\nIgnored when it isn't valid.",
             "schema": {
               "$ref": "#/components/schemas/Status"
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "priorities[]",
             "in": "query",
-            "description": "Keeps the tickets of these priorities.",
+            "description": "Keeps the tickets of these priorities.\n\nIgnored when it isn't valid.",
             "schema": {
               "type": "array",
               "items": {
                 "$ref": "#/components/schemas/Priority"
               }
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "created",
             "in": "query",
-            "description": "Keeps the tickets created in this range.",
+            "description": "Keeps the tickets created in this range.\n\nIgnored when it isn't valid.",
             "style": "deepObject",
             "explode": true,
             "schema": {
               "$ref": "#/components/schemas/Range"
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "limit",
             "in": "query",
-            "description": "How many tickets to list.",
+            "description": "How many tickets to list.\n\nIgnored when it isn't valid.",
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 1,
               "maximum": 100
+            },
+            "x-lenient": true
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Keeps the tickets whose subject holds this text.",
+            "schema": {
+              "type": "string"
             }
           },
           {

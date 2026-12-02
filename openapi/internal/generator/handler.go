@@ -736,9 +736,28 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 		}
 		if required {
 			b.implied(http.StatusBadRequest)
+		} else if !anyText(p.Schema) {
+			// Laravel drops an optional parameter that doesn't fit its
+			// type or fails a rule, and answers as if it wasn't sent. The
+			// schema still says which values mean something.
+			p.XLenient = true
+			p.Description = strings.Join(slicesDeleteEmpty([]string{p.Description, "Ignored when it isn't valid."}), "\n\n")
 		}
 		b.op.Parameters = append(b.op.Parameters, p)
 	}
+}
+
+// anyText reports whether a parameter's schema takes any text, so that no
+// value of it can be invalid.
+func anyText(schema *spec.Schema) bool {
+	plain := spec.Schema{Type: "string", Default: schema.Default, XRules: schema.XRules}
+	if _, ok := schema.Type.(string); !ok {
+		return false
+	}
+	a, _ := json.Marshal(schema)
+	b, _ := json.Marshal(plain)
+
+	return string(a) == string(b)
 }
 
 func (b *builder) paginate(f *frame, name string, size ast.Expr) {

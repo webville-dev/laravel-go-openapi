@@ -338,7 +338,7 @@ func TestASignedLinkHasItsQueryParameters(t *testing.T) {
 		names = append(names, p.(map[string]any)["name"].(string))
 	}
 	equal(t, "the unsubscribe route's parameters", names, []string{"expires", "signature"})
-	equal(t, "the unsubscribe route's expires", doc.parameter("/api/unsubscribe", "get", "expires")["description"], "When the caller stops waiting.")
+	equal(t, "the unsubscribe route's expires", doc.parameter("/api/unsubscribe", "get", "expires")["description"], "When the caller stops waiting.\n\nIgnored when it isn't valid.")
 	equal(t, "the unsubscribe route's statuses", doc.statuses("/api/unsubscribe", "get"), []string{"204", "403"})
 	doc.wantWarnings()
 }
@@ -410,6 +410,37 @@ func TestInReadsListsThatNeverChange(t *testing.T) {
 		"POST /api/choices: the values of Sort"+why,
 		"POST /api/choices: the values of Shadow"+why,
 	)
+}
+
+// Laravel ignores an optional query parameter that isn't valid, so the
+// document marks it and keeps the schema of the values that mean something.
+func TestOptionalQueryParametersAreMarkedLenient(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, get("/api/tickets", "fixture/handlers/tickets.Index"))
+
+	status := doc.parameter("/api/tickets", "get", "status")
+	equal(t, "status", status, map[string]any{
+		"name": "status", "in": "query",
+		"description": "Keeps the tickets in this status.\n\nIgnored when it isn't valid.",
+		"schema":      map[string]string{"$ref": "#/components/schemas/Status"},
+		"x-lenient":   true,
+	})
+	limit := doc.parameter("/api/tickets", "get", "limit")
+	equal(t, "limit's schema", limit["schema"], map[string]any{"type": "integer", "format": "int64", "minimum": 1, "maximum": 100})
+	equal(t, "limit's marker", limit["x-lenient"], true)
+	equal(t, "priorities' marker", doc.parameter("/api/tickets", "get", "priorities[]")["x-lenient"], true)
+
+	// Any text is valid for a string without rules, so nothing is ignored.
+	search := doc.parameter("/api/tickets", "get", "search")
+	equal(t, "search", search, map[string]any{
+		"name": "search", "in": "query", "description": "Keeps the tickets whose subject holds this text.",
+		"schema": map[string]string{"type": "string"},
+	})
+
+	// A required parameter fails the request, and is never ignored.
+	team := doc.parameter("/api/tickets", "get", "team")
+	equal(t, "team's marker", team["x-lenient"], nil)
+	equal(t, "team's description", team["description"], "The team whose tickets to list.\n\nMust be at most 40 characters, not counting surrounding whitespace.")
+	equal(t, "the statuses", doc.statuses("/api/tickets", "get"), []string{"200", "400"})
 }
 
 // fixes are the routes of the fixture application that the tests in this

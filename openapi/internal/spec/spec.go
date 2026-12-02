@@ -102,6 +102,11 @@ type Parameter struct {
 	Style       string  `json:"style,omitempty"`
 	Explode     *bool   `json:"explode,omitempty"`
 	Schema      *Schema `json:"schema"`
+	// XLenient marks an optional query parameter that Laravel ignores when
+	// its value isn't valid, rather than failing the request: the schema
+	// says which values mean something, and a validator that must agree
+	// with the application skips the parameter.
+	XLenient bool `json:"x-lenient,omitzero"`
 }
 
 type RequestBody struct {
@@ -128,6 +133,8 @@ type Schema struct {
 	Type   any    `json:"type,omitempty"`
 	Format string `json:"format,omitempty"`
 	Enum   []any  `json:"enum,omitempty"`
+	// Const is the one value the schema allows. A nil Const is left out.
+	Const any `json:"const,omitempty"`
 	// Default is the value a missing parameter takes. A nil Default is left
 	// out, so a null default can't be written.
 	Default any `json:"default,omitempty"`
@@ -155,10 +162,22 @@ type Schema struct {
 	AnyOf []*Schema `json:"anyOf,omitempty"`
 	OneOf []*Schema `json:"oneOf,omitempty"`
 	Not   *Schema   `json:"not,omitempty"`
+	// Discriminator names the property that says which of OneOf a value is.
+	Discriminator *Discriminator `json:"discriminator,omitempty"`
+
+	Examples   []any `json:"examples,omitempty"`
+	Deprecated bool  `json:"deprecated,omitzero"`
 
 	// XRules lists the validation rules that JSON Schema can't express, in
 	// Laravel's "name:arguments" form, such as "unique:users,email".
 	XRules []string `json:"x-rules,omitempty"`
+}
+
+// Discriminator says which schema a value matches by one of its
+// properties.
+type Discriminator struct {
+	PropertyName string       `json:"propertyName"`
+	Mapping      *Map[string] `json:"mapping,omitempty"`
 }
 
 // Map is a JSON object that keeps its keys in the order they were set, so
