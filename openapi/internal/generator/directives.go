@@ -1,0 +1,726 @@
+package generator
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+
+	"github.com/example/laravel-openapi/internal/spec"
+)
+
+// A directive is a comment that says what the code can't: //openapi:name
+// arguments, written as Go's own directives are, with no space after the
+// slashes, so that go doc leaves the line out.
+//
+// A directive never overrules the code. A fact the generator reads from
+// the source is kept, and a directive that restates or contradicts it is
+// reported. A directive fills a gap, such as a response the handler builds
+// where the generator can't see, or the types an any field holds. Prose is
+// the exception: a summary, description, or tag is an opinion, and there
+// the directive wins.
+type directive struct {
+	name string
+	// args is the rest of the line.
+	args string
+	pos  token.Pos
+	// pkg is the package the comment is in, whose imports its types see.
+	pkg *packages.Package
+}
+
+func (d *directive) String() string {
+	return strings.TrimSpace("//openapi:" + d.name + " " + d.args)
+}
+
+// site is what a directive's comment documents.
+type site int
+
+const (
+	onPackage site = iota
+	onFunc
+	onType
+	onField
+)
+
+func (s site) String() string {
+	return [...]string{"a package", "a function", "a type", "a field"}[s]
+}
+
+// directiveSpec says where a directive may be written.
+type directiveSpec struct {
+	sites []site
+	// where names the sites for a reader.
+	where string
+	// repeats marks a directive that may be given more than once.
+	repeats bool
+	// args is whether the directive takes arguments: 1 for must, -1 for
+	// mustn't, 0 for may.
+	args int
+}
+
+var directiveSpecs = map[string]directiveSpec{
+	"summary":     {sites: []site{onFunc}, where: "a handler", args: 1},
+	"description": {sites: []site{onFunc, onType, onField}, where: "a handler, a type, or a field", repeats: true},
+	"tag":         {sites: []site{onFunc, onPackage}, where: "a handler or a package", repeats: true, args: 1},
+	"response":    {sites: []site{onFunc, onType}, where: "a handler or a middleware", repeats: true, args: 1},
+	"type":        {sites: []site{onType, onField}, where: "a type or a field", args: 1},
+	"freeform":    {sites: []site{onType, onField}, where: "a type or a field", args: -1},
+	"example":     {sites: []site{onType, onField}, where: "a type or a field", repeats: true, args: 1},
+	"deprecated":  {sites: []site{onFunc, onType, onField}, where: "a handler, a type, or a field"},
+	"hide":        {sites: []site{onFunc, onPackage}, where: "a handler or a package", args: -1},
+}
+
+// spaced is a directive written with a space after the slashes, which Go
+// reads as an ordinary comment.
+var spaced = regexp.MustCompile(`^//[ \t]+openapi:([a-z]+)`)
+
+// diagnose reports a problem with a directive. It is a warning that no
+// route owns, and fails --strict like any other.
+func (g *generator) diagnose(pos token.Pos, message string) {
+	w := Warning{Pos: g.position(pos), Message: message}
+	if g.warned[w] {
+		return
+	}
+	g.warned[w] = true
+	g.diagnostics = append(g.diagnostics, diagnostic{pos, w})
+}
+
+type diagnostic struct {
+	pos     token.Pos
+	warning Warning
+}
+
+// indexDirectives reads the directives of file, checks that each is one
+// the generator knows, written where it can apply, and files it under the
+// name it documents.
+func (g *generator) indexDirectives(pkg *packages.Package, file *ast.File) {
+	found := map[*ast.Comment]*directive{}
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if m := spaced.FindStringSubmatch(comment.Text); m != nil {
+				if _, known := directiveSpecs[m[1]]; known {
+					written := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
+					g.diagnose(comment.Pos(), fmt.Sprintf("%q is an ordinary comment, and shows up in the description: write //%s", "// "+written, written))
+				}
+
+				continue
+			}
+			text, ok := strings.CutPrefix(comment.Text, "//openapi:")
+			if !ok {
+				continue
+			}
+			name, args, _ := strings.Cut(strings.TrimRight(text, "\r"), " ")
+			if tabbed, rest, ok := strings.Cut(name, "\t"); ok {
+				name, args = tabbed, rest+" "+args
+			}
+			d := &directive{name: name, args: strings.TrimSpace(args), pos: comment.Pos(), pkg: pkg}
+
+			spec, known := directiveSpecs[name]
+			switch {
+			case !known:
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s isn't a directive: %s", name, suggest(name)))
+				continue
+			case spec.args > 0 && d.args == "":
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s needs %s", name, needs[name]))
+				continue
+			case spec.args < 0 && d.args != "":
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s takes no arguments: remove %q", name, d.args))
+				continue
+			}
+			found[comment] = d
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+
+	// attach files a comment group's directives under key, when the
+	// directive can apply to what the group documents.
+	attach := func(group *ast.CommentGroup, at site, key token.Pos, into map[token.Pos][]*directive) {
+		if group == nil {
+			return
+		}
+		for _, comment := range group.List {
+			d, ok := found[comment]
+			if !ok {
+				continue
+			}
+			delete(found, comment)
+
+			spec := directiveSpecs[d.name]
+			if !slices.Contains(spec.sites, at) {
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s applies to %s, not to %s", d.name, spec.where, at))
+				continue
+			}
+			if !spec.repeats && slices.ContainsFunc(into[key], func(other *directive) bool { return other.name == d.name }) {
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s is given twice: the first is used", d.name))
+				continue
+			}
+			into[key] = append(into[key], d)
+		}
+	}
+	// misplaced reports the directives of a comment that documents
+	// something no directive applies to.
+	misplaced := func(group *ast.CommentGroup, what string) {
+		if group == nil {
+			return
+		}
+		for _, comment := range group.List {
+			if d, ok := found[comment]; ok {
+				delete(found, comment)
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s applies to %s, not to %s", d.name, directiveSpecs[d.name].where, what))
+			}
+		}
+	}
+
+	if g.packageDirectives[pkg] == nil {
+		g.packageDirectives[pkg] = map[token.Pos][]*directive{}
+	}
+	attach(file.Doc, onPackage, token.NoPos, g.packageDirectives[pkg])
+
+	var fields func(st *ast.StructType)
+	fields = func(st *ast.StructType) {
+		for _, field := range st.Fields.List {
+			for _, group := range []*ast.CommentGroup{field.Doc, field.Comment} {
+				switch len(field.Names) {
+				case 0:
+					misplaced(group, "an embedded field")
+				case 1:
+					attach(group, onField, field.Names[0].Pos(), g.directives)
+				default:
+					misplaced(group, "several fields at once: declare each field on its own line")
+				}
+			}
+			if nested, ok := field.Type.(*ast.StructType); ok {
+				fields(nested)
+			}
+		}
+	}
+	for _, decl := range file.Decls {
+		switch decl := decl.(type) {
+		case *ast.FuncDecl:
+			attach(decl.Doc, onFunc, decl.Name.Pos(), g.directives)
+		case *ast.GenDecl:
+			for _, one := range decl.Specs {
+				switch s := one.(type) {
+				case *ast.TypeSpec:
+					attach(s.Doc, onType, s.Name.Pos(), g.directives)
+					if len(decl.Specs) == 1 {
+						attach(decl.Doc, onType, s.Name.Pos(), g.directives)
+					}
+					if st, ok := s.Type.(*ast.StructType); ok {
+						fields(st)
+					}
+				case *ast.ValueSpec:
+					misplaced(s.Doc, "a constant or a variable")
+					misplaced(s.Comment, "a constant or a variable")
+				}
+			}
+			if decl.Tok != token.TYPE || len(decl.Specs) != 1 {
+				misplaced(decl.Doc, "a group of declarations")
+			}
+		}
+	}
+
+	for _, d := range found {
+		g.diagnose(d.pos, fmt.Sprintf("//openapi:%s isn't in the doc comment of %s: a blank line may separate it from the declaration", d.name, directiveSpecs[d.name].where))
+	}
+}
+
+// needs says what a directive's arguments are, for one written without.
+var needs = map[string]string{
+	"summary":  "the summary",
+	"tag":      "the tag's name",
+	"response": "a status first, such as 403",
+	"type":     "the types or values, such as TaskSubject | CommentSubject | nil",
+	"example":  "the example, as JSON",
+}
+
+// suggest names the directive that a misspelled one was meant to be, or
+// lists them all.
+func suggest(name string) string {
+	names := make([]string, 0, len(directiveSpecs))
+	for known := range directiveSpecs {
+		names = append(names, known)
+	}
+	slices.Sort(names)
+	for _, known := range names {
+		if distance(name, known) <= 2 {
+			return "did you mean //openapi:" + known + "?"
+		}
+	}
+
+	return "the directives are " + strings.Join(names, ", ")
+}
+
+// distance is how many letters must be added, removed, or changed to turn
+// a into b.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		previous := row[0]
+		row[0] = i
+		for j := 1; j <= len(b); j++ {
+			current := row[j]
+			if a[i-1] == b[j-1] {
+				row[j] = previous
+			} else {
+				row[j] = 1 + min(previous, row[j], row[j-1])
+			}
+			previous = current
+		}
+	}
+
+	return row[len(b)]
+}
+
+// named returns the directives of one name.
+func named(list []*directive, name string) []*directive {
+	var out []*directive
+	for _, d := range list {
+		if d.name == name {
+			out = append(out, d)
+		}
+	}
+
+	return out
+}
+
+// first returns the first directive of a name, or nil.
+func first(list []*directive, name string) *directive {
+	if found := named(list, name); len(found) > 0 {
+		return found[0]
+	}
+
+	return nil
+}
+
+// text joins the arguments of the description directives: each is a line,
+// and an empty one is a paragraph break.
+func text(list []*directive) string {
+	lines := make([]string, len(list))
+	for i, d := range list {
+		lines[i] = d.args
+	}
+
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// deprecation applies //openapi:deprecated and Go's own "Deprecated:"
+// paragraph to a description, and reports whether either is there.
+func deprecation(list []*directive, doc, description string) (string, bool) {
+	deprecated := false
+	for paragraph := range strings.SplitSeq(doc, "\n\n") {
+		deprecated = deprecated || strings.HasPrefix(paragraph, "Deprecated:")
+	}
+	if d := first(list, "deprecated"); d != nil {
+		deprecated = true
+		if d.args != "" {
+			description = strings.Join(slicesDeleteEmpty([]string{description, "Deprecated: " + d.args}), "\n\n")
+		}
+	}
+
+	return description, deprecated
+}
+
+// checkHandlers reports the directives that only a handler or a middleware
+// can carry, on a function or type that can't be one. It goes by the
+// signature and not by the route table, which may leave a handler out
+// where a feature is switched off.
+func (g *generator) checkHandlers() {
+	for _, pkg := range g.pkgs {
+		for _, file := range pkg.Syntax {
+			for _, decl := range file.Decls {
+				switch decl := decl.(type) {
+				case *ast.FuncDecl:
+					list := g.directives[decl.Name.Pos()]
+					if len(list) == 0 {
+						continue
+					}
+					fn, _ := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
+					handles, guards := false, false
+					if fn != nil {
+						handles, guards = handlerShape(fn.Signature())
+					}
+					for _, d := range list {
+						switch {
+						case handles, guards && d.name == "response":
+						case guards:
+							g.diagnose(d.pos, fmt.Sprintf("%s is a middleware, which takes //openapi:response alone: //openapi:%s has no effect", decl.Name.Name, d.name))
+						default:
+							g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's handler, so //openapi:%s has no effect: a handler is a func(*web.Request) *web.Response", decl.Name.Name, d.name))
+						}
+					}
+				case *ast.GenDecl:
+					for _, one := range decl.Specs {
+						s, ok := one.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						responses := named(g.directives[s.Name.Pos()], "response")
+						if len(responses) == 0 {
+							continue
+						}
+						if obj, ok := pkg.TypesInfo.Defs[s.Name].(*types.TypeName); ok {
+							handle, _, _ := types.LookupFieldOrMethod(obj.Type(), true, pkg.Types, "Handle")
+							if fn, ok := handle.(*types.Func); ok {
+								if _, guards := handlerShape(fn.Signature()); guards {
+									continue
+								}
+							}
+						}
+						for _, d := range responses {
+							g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method", s.Name.Name))
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// handlerShape reports whether a function has the signature of a handler,
+// or of a middleware.
+func handlerShape(sig *types.Signature) (handler, middleware bool) {
+	if sig.Results().Len() != 1 || sig.Params().Len() == 0 || sig.Variadic() {
+		return false, false
+	}
+	result, ok := types.Unalias(sig.Results().At(0).Type()).(*types.Pointer)
+	if !ok || !isNamed(result.Elem(), webPkg, "Response") {
+		return false, false
+	}
+	request, ok := types.Unalias(sig.Params().At(0).Type()).(*types.Pointer)
+	if !ok || !isNamed(request.Elem(), webPkg, "Request") {
+		return false, false
+	}
+
+	return sig.Params().Len() == 1, sig.Params().Len() == 2
+}
+
+// A declared is a response that //openapi:response declares.
+type declared struct {
+	d      *directive
+	status int
+	// body is "" for no body given, "@error", "@empty", a media type, or a
+	// Go type.
+	body        string
+	description string
+}
+
+var (
+	mediaType = regexp.MustCompile(`^[\w.+*-]+/[\w.+*-]+$`)
+	// quotedType is a type named with its import path, for a package the
+	// file doesn't import: "app/support/responses".Task.
+	quotedType = regexp.MustCompile(`^((?:\[\]|\*)*)"([^"]+)"\.([A-Za-z_]\w*)$`)
+)
+
+// words splits a directive's arguments at the spaces outside its strings,
+// so that "an import/path".Type and "a description" are each one word.
+func words(args string) []string {
+	var out []string
+	var word strings.Builder
+	quote := rune(0)
+	escaped := false
+	for _, r := range args {
+		switch {
+		case quote != 0:
+			word.WriteRune(r)
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\' && quote == '"':
+				escaped = true
+			case r == quote:
+				quote = 0
+			}
+		case r == '"' || r == '`':
+			quote = r
+			word.WriteRune(r)
+		case r == ' ' || r == '\t':
+			if word.Len() > 0 {
+				out = append(out, word.String())
+				word.Reset()
+			}
+		default:
+			word.WriteRune(r)
+		}
+	}
+	if word.Len() > 0 {
+		out = append(out, word.String())
+	}
+
+	return out
+}
+
+// declaredResponse reads //openapi:response <status> [<body>] ["<description>"].
+func (g *generator) declaredResponse(d *directive) (declared, bool) {
+	parts := words(d.args)
+	status, err := strconv.Atoi(parts[0])
+	if err != nil || len(parts[0]) != 3 || status < 100 || status > 599 {
+		g.diagnose(d.pos, fmt.Sprintf("//openapi:response needs a status first, such as 403: %q isn't one", parts[0]))
+		return declared{}, false
+	}
+	out := declared{d: d, status: status}
+	parts = parts[1:]
+
+	if len(parts) > 0 {
+		if last := parts[len(parts)-1]; strings.HasPrefix(last, `"`) || strings.HasPrefix(last, "`") {
+			if description, err := strconv.Unquote(last); err == nil {
+				out.description, parts = description, parts[:len(parts)-1]
+			}
+		}
+	}
+	out.body = strings.Join(parts, " ")
+
+	empty := status < 200 || status == 204 || status == 205 || status == 304
+	switch {
+	case out.body == "@error" && status < 400:
+		g.diagnose(d.pos, fmt.Sprintf("//openapi:response %d @error: @error is Laravel's error body, which only a status of 400 or more has", status))
+		return declared{}, false
+	case out.body != "" && out.body != "@empty" && empty:
+		g.diagnose(d.pos, fmt.Sprintf("//openapi:response %d has a body, and a %d response never has one: remove %s", status, status, out.body))
+		return declared{}, false
+	case strings.HasPrefix(out.body, "@") && out.body != "@error" && out.body != "@empty":
+		g.diagnose(d.pos, fmt.Sprintf("//openapi:response has the body %s: the bodies are @error, @empty, a media type such as text/csv, or a Go type", out.body))
+		return declared{}, false
+	}
+
+	return out, true
+}
+
+// content returns the media type and schema of a declared response's
+// body. media is "" for a response without one.
+func (g *generator) content(r declared) (media string, schema *spec.Schema, ok bool) {
+	switch {
+	case r.body == "@empty", r.body == "" && r.status < 400:
+		return "", nil, true
+	case r.body == "@error", r.body == "":
+		return "application/json", g.errorSchema(r.status), true
+	case mediaType.MatchString(r.body):
+		if strings.HasPrefix(r.body, "text/") {
+			return r.body, &spec.Schema{Type: "string"}, true
+		}
+
+		return r.body, &spec.Schema{Type: "string", Format: "binary"}, true
+	}
+
+	t, err := g.resolveType(r.d, r.body)
+	if err != nil {
+		g.diagnose(r.d.pos, fmt.Sprintf("//openapi:response %s", err))
+		return "", nil, false
+	}
+
+	return "application/json", g.schema(t, response, r.d.pos), true
+}
+
+// resolveType returns the Go type that a directive names, as the file the
+// directive is in would read it: Task, responses.Task, []responses.Task.
+// A type of a package the file doesn't import is named with the package's
+// path, as "app/support/responses".Task, so that no import is added for a
+// comment's sake.
+func (g *generator) resolveType(d *directive, expr string) (types.Type, error) {
+	if m := quotedType.FindStringSubmatch(expr); m != nil {
+		pkg := g.typesPackage(m[2])
+		if pkg == nil {
+			return nil, fmt.Errorf("names %s, but the application has no package %q", expr, m[2])
+		}
+		obj, ok := pkg.Scope().Lookup(m[3]).(*types.TypeName)
+		if !ok || !obj.Exported() {
+			return nil, fmt.Errorf("names %s, but %q has no exported type %s", expr, m[2], m[3])
+		}
+		t := obj.Type()
+		for prefix := m[1]; prefix != ""; {
+			if rest, ok := strings.CutSuffix(prefix, "[]"); ok {
+				t, prefix = types.NewSlice(t), rest
+			} else {
+				t, prefix = types.NewPointer(t), strings.TrimSuffix(prefix, "*")
+			}
+		}
+
+		return t, nil
+	}
+
+	if _, err := parser.ParseExpr(expr); err != nil {
+		return nil, fmt.Errorf("names %s, which isn't a Go type", expr)
+	}
+	found, err := types.Eval(g.fset, d.pkg.Types, d.pos, expr)
+	if err != nil || !found.IsType() {
+		if pkg, _, ok := strings.Cut(strings.TrimLeft(expr, "[]*"), "."); ok && !strings.ContainsAny(pkg, "[]") {
+			return nil, fmt.Errorf(`names %s, but this file doesn't import %s: import it, or name the type with its package's path, as "import/path".Type`, expr, pkg)
+		}
+
+		return nil, fmt.Errorf("names %s, which isn't a type this file can see", expr)
+	}
+
+	return found.Type, nil
+}
+
+// typesPackage finds a package by its import path among the application's
+// packages and everything they import.
+func (g *generator) typesPackage(path string) *types.Package {
+	if pkg, ok := g.pkgs[path]; ok {
+		return pkg.Types
+	}
+
+	seen := map[*types.Package]bool{}
+	var find func(pkg *types.Package) *types.Package
+	find = func(pkg *types.Package) *types.Package {
+		if seen[pkg] {
+			return nil
+		}
+		seen[pkg] = true
+		if pkg.Path() == path {
+			return pkg
+		}
+		for _, imported := range pkg.Imports() {
+			if found := find(imported); found != nil {
+				return found
+			}
+		}
+
+		return nil
+	}
+	paths := make([]string, 0, len(g.pkgs))
+	for path := range g.pkgs {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		if found := find(g.pkgs[path].Types); found != nil {
+			return found
+		}
+	}
+
+	return nil
+}
+
+// declaredResponses reads the //openapi:response directives of a list.
+func (g *generator) declaredResponses(list []*directive) []declared {
+	var out []declared
+	for _, d := range named(list, "response") {
+		if r, ok := g.declaredResponse(d); ok {
+			out = append(out, r)
+		}
+	}
+
+	return out
+}
+
+// declares reports whether a handler's directives give the body of a
+// status, which replaces a body the generator can't see into.
+func (b *builder) declares(status int) bool {
+	for _, r := range b.declared {
+		if r.status == status && r.body != "" && r.body != "@error" && r.body != "@empty" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// declare adds the responses that //openapi:response declares to what the
+// walk found. The walk's own findings are kept: a directive adds a status,
+// describes one, or gives the body of one that the walk found open.
+func (b *builder) declare(list []declared) {
+	for _, r := range list {
+		d := r.d
+		media, schema, ok := b.g.content(r)
+		if !ok {
+			continue
+		}
+
+		out := b.status[r.status]
+		if out == nil {
+			out = &outcome{content: map[string][]*spec.Schema{}}
+			if media != "" {
+				out.content[media] = []*spec.Schema{schema}
+			}
+			out.reasons = slicesDeleteEmpty([]string{r.description})
+			b.status[r.status] = out
+
+			continue
+		}
+
+		restates := r.body == ""
+		if r.body != "" {
+			var known []*spec.Schema
+			if media != "" {
+				known = out.content[media]
+			}
+			switch {
+			case media == "" && len(out.content) == 0:
+				restates = true
+			case len(known) == 1 && sameSchema(known[0], schema):
+				restates = true
+			case len(known) == 0 && len(out.content) == 0 && media != "":
+				// The walk found the status and no body to go with it.
+				out.content[media] = []*spec.Schema{schema}
+			default:
+				b.g.diagnose(d.pos, fmt.Sprintf("%s says the body is %s, but the code answers %d with %s: the code's is kept", d, cmp.Or(r.body, "empty"), r.status, b.g.bodies(out)))
+			}
+		}
+
+		switch {
+		case r.description != "" && !slices.Equal(out.reasons, []string{r.description}):
+			out.reasons = []string{r.description}
+		case restates:
+			b.g.diagnose(d.pos, fmt.Sprintf("%s restates what the code shows: remove it", d))
+		}
+	}
+}
+
+// bodies names the bodies of a status for a reader.
+func (g *generator) bodies(out *outcome) string {
+	var names []string
+	for _, media := range slices.Sorted(func(yield func(string) bool) {
+		for media := range out.content {
+			if !yield(media) {
+				return
+			}
+		}
+	}) {
+		for _, schema := range out.content[media] {
+			if name, ok := strings.CutPrefix(schema.Ref, "#/components/schemas/"); ok {
+				names = append(names, name)
+			} else {
+				names = append(names, media)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return "no body"
+	}
+
+	return strings.Join(names, " or ")
+}
+
+func sameSchema(a, b *spec.Schema) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+
+	return string(x) == string(y)
+}
+
+// isOpenSchema reports whether a schema says nothing of the value: any
+// value, or an object with any properties.
+func isOpenSchema(schema *spec.Schema) bool {
+	bare := *schema
+	bare.Description = ""
+	if bare.Type == "object" && bare.Properties == nil && bare.AdditionalProperties == nil {
+		bare.Type = nil
+	}
+
+	return sameSchema(&bare, &spec.Schema{})
+}

@@ -50,6 +50,11 @@ type Config struct {
 	// SessionCookie names the session cookie, for routes behind
 	// auth.Authenticate alone.
 	SessionCookie string
+
+	// RequireSummaries warns about each handler whose operations have no
+	// summary, so that --strict fails until every handler has a doc comment
+	// or a //openapi:summary.
+	RequireSummaries bool
 }
 
 // A Warning is something the generator couldn't read from the source, so
@@ -64,13 +69,44 @@ type Warning struct {
 }
 
 func (w Warning) String() string {
-	return strings.TrimSpace(fmt.Sprintf("%s: %s: %s", cmp.Or(w.Pos, "-"), w.Route, w.Message))
+	if w.Route == "" {
+		return fmt.Sprintf("%s: %s", cmp.Or(w.Pos, "-"), w.Message)
+	}
+
+	return fmt.Sprintf("%s: %s: %s", cmp.Or(w.Pos, "-"), w.Route, w.Message)
 }
 
 // Result is a generated document and what it leaves out.
 type Result struct {
 	Document *spec.Document
 	Warnings []Warning
+	Coverage Coverage
+}
+
+// Coverage says how much of the API its authors have described.
+type Coverage struct {
+	// Operations is how many operations the document has.
+	Operations int
+	// Summarized is how many of them have a summary.
+	Summarized int
+	// Undocumented are the handlers without a summary, each once, with the
+	// operations they handle: one doc comment documents them all.
+	Undocumented []Undocumented
+}
+
+// Undocumented is a handler whose operations have no summary.
+type Undocumented struct {
+	// Pos is the handler's file and line, relative to the application's
+	// root. It is empty for a handler whose source couldn't be read.
+	Pos string
+	// Handler names the handler, such as "posts.Index".
+	Handler string
+	// Routes are the operations it handles, such as "GET /api/posts".
+	Routes []string
+}
+
+func (u Undocumented) String() string {
+	return fmt.Sprintf("%s: %s (%s)", cmp.Or(u.Pos, "-"), u.Handler, strings.Join(u.Routes, ", "))
 }
 
 type generator struct {
@@ -95,6 +131,14 @@ type generator struct {
 	names map[string]string
 	taken map[string]string
 	rules map[*types.TypeName]*typeRules
+	// directives are the //openapi: comments, by the position of the name
+	// they document, as docs is. packageDirectives are those of package
+	// clauses, under token.NoPos.
+	directives        map[token.Pos][]*directive
+	packageDirectives map[*packages.Package]map[token.Pos][]*directive
+	// diagnostics are the problems with directives, which no route owns.
+	diagnostics []diagnostic
+	coverage    Coverage
 	// reading is the Rules method whose rules are being read.
 	reading *reading
 
@@ -122,24 +166,28 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 	routes = slices.DeleteFunc(slices.Clone(routes), func(route web.Route) bool { return !include(route) })
 
 	g := &generator{
-		cfg:      cfg,
-		fset:     token.NewFileSet(),
-		pkgs:     map[string]*packages.Package{},
-		funcs:    map[*types.Func]funcDecl{},
-		docs:     map[token.Pos]string{},
-		vars:     map[*types.Var]varDecl{},
-		changed:  map[*types.Var]bool{},
-		schemas:  spec.NewMap[*spec.Schema](),
-		names:    map[string]string{},
-		taken:    map[string]string{},
-		rules:    map[*types.TypeName]*typeRules{},
-		security: spec.NewMap[*spec.SecurityScheme](),
-		tags:     map[string]string{},
-		warned:   map[Warning]bool{},
+		cfg:     cfg,
+		fset:    token.NewFileSet(),
+		pkgs:    map[string]*packages.Package{},
+		funcs:   map[*types.Func]funcDecl{},
+		docs:    map[token.Pos]string{},
+		vars:    map[*types.Var]varDecl{},
+		changed: map[*types.Var]bool{},
+		schemas: spec.NewMap[*spec.Schema](),
+		names:   map[string]string{},
+		taken:   map[string]string{},
+		rules:   map[*types.TypeName]*typeRules{},
+
+		directives:        map[token.Pos][]*directive{},
+		packageDirectives: map[*packages.Package]map[token.Pos][]*directive{},
+		security:          spec.NewMap[*spec.SecurityScheme](),
+		tags:              map[string]string{},
+		warned:            map[Warning]bool{},
 	}
 	if err := g.load(routes); err != nil {
 		return nil, err
 	}
+	g.checkHandlers()
 
 	doc := &spec.Document{
 		OpenAPI: "3.1.0",
@@ -167,6 +215,10 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		for _, method := range methods {
 			g.route = method + " " + route.URI
 			op := g.operation(route, method, params)
+			if op == nil {
+				// The handler is hidden.
+				continue
+			}
 			if op.OperationID != "" {
 				ids[op.OperationID]++
 				if n := ids[op.OperationID]; n > 1 {
@@ -207,7 +259,27 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		}
 	}
 
-	return &Result{Document: doc, Warnings: g.warnings}, nil
+	// The problems with directives follow the routes' warnings, in the
+	// order of the source.
+	slices.SortStableFunc(g.diagnostics, func(a, b diagnostic) int {
+		pa, pb := g.fset.Position(a.pos), g.fset.Position(b.pos)
+
+		return cmp.Or(cmp.Compare(pa.Filename, pb.Filename), cmp.Compare(pa.Offset, pb.Offset))
+	})
+	for _, one := range g.diagnostics {
+		g.warnings = append(g.warnings, one.warning)
+	}
+
+	return &Result{Document: doc, Warnings: g.warnings, Coverage: g.coverage}, nil
+}
+
+// forget drops the warnings from mark on, for a value that a directive
+// describes in place of what the generator read.
+func (g *generator) forget(mark int) {
+	for _, w := range g.warnings[mark:] {
+		delete(g.warned, w)
+	}
+	g.warnings = g.warnings[:mark]
 }
 
 // IsAPIRoute reports whether route is one of the application's own in the
@@ -281,6 +353,7 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 	}
 
 	g.indexVars(pkg, file)
+	g.indexDirectives(pkg, file)
 
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
@@ -430,7 +503,8 @@ func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, wh
 	return nil, token.NoPos, fmt.Sprintf("the handler %s wasn't found in its package", route.Handler)
 }
 
-// operation documents one method of route.
+// operation documents one method of route. It returns nil for a handler
+// that //openapi:hide leaves out.
 func (g *generator) operation(route web.Route, method string, params []string) *spec.Operation {
 	b := &builder{
 		g:      g,
@@ -439,6 +513,21 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 		params: map[string]*spec.Parameter{},
 		status: map[int]*outcome{},
 	}
+
+	fn, near, why := g.handler(route)
+	pkgPath, symbol := splitHandler(route.Handler)
+	decl, read := funcDecl{}, false
+	if fn != nil {
+		decl, read = g.funcs[fn.Origin()]
+	}
+	var own, shared []*directive
+	if read {
+		own, shared = g.directives[decl.decl.Name.Pos()], g.packageDirectives[decl.pkg][token.NoPos]
+		if first(own, "hide") != nil || first(shared, "hide") != nil {
+			return nil
+		}
+	}
+
 	for _, name := range params {
 		p := &spec.Parameter{Name: name, In: "path", Required: true, Schema: &spec.Schema{Type: "string"}}
 		b.params[name] = p
@@ -449,32 +538,72 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	}
 
 	b.middleware()
-
-	fn, near, why := g.handler(route)
-	pkgPath, symbol := splitHandler(route.Handler)
 	b.op.OperationID = cmp.Or(route.Name, operationID(pkgPath, symbol))
-	if fn == nil {
+	g.coverage.Operations++
+
+	switch {
+	case fn == nil:
 		g.warn(near, why)
-		b.op.Tags = b.tag(g.pkgs[pkgPath], route)
+		b.op.Tags = b.tag(g.pkgs[pkgPath], route, nil)
 		b.finish(false)
+		g.undocumented(token.NoPos, route.Handler)
 
 		return b.op
-	}
-
-	decl, ok := g.funcs[fn.Origin()]
-	if !ok {
+	case !read:
 		g.warn(fn.Pos(), fmt.Sprintf("the handler %s has no body that could be read", route.Handler))
 		b.finish(false)
+		g.undocumented(token.NoPos, route.Handler)
 
 		return b.op
 	}
-	b.op.Tags = b.tag(decl.pkg, route)
-	b.op.Summary, b.op.Description, b.op.Deprecated = summarize(docText(decl.decl.Doc), fn.Name())
 
+	// Prose is the author's to choose, so a directive replaces what the
+	// doc comment gives.
+	doc := docText(decl.decl.Doc)
+	b.op.Tags = b.tag(decl.pkg, route, append(slices.Clone(own), shared...))
+	b.op.Summary, b.op.Description, _ = summarize(doc, fn.Name())
+	if d := first(own, "summary"); d != nil {
+		if d.args == b.op.Summary {
+			g.diagnose(d.pos, fmt.Sprintf("%s restates the doc comment's first sentence: remove it", d))
+		}
+		b.op.Summary = d.args
+	}
+	if d := first(own, "deprecated"); d != nil {
+		if _, already := deprecation(nil, doc, ""); already {
+			g.diagnose(d.pos, "//openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them")
+		}
+	}
+	if described := named(own, "description"); len(described) > 0 {
+		b.op.Description = text(described)
+	}
+	b.op.Description, b.op.Deprecated = deprecation(own, doc, b.op.Description)
+	if b.op.Summary == "" {
+		g.undocumented(fn.Pos(), decl.pkg.Name+"."+strings.TrimSuffix(symbol, "-fm"))
+	} else {
+		g.coverage.Summarized++
+	}
+
+	b.declared = g.declaredResponses(own)
 	b.walk(decl, nil, nil, 0)
+	b.declare(b.declared)
 	b.finish(true)
 
 	return b.op
+}
+
+// undocumented records that the operation being built has no summary.
+func (g *generator) undocumented(pos token.Pos, handler string) {
+	at := g.position(pos)
+	for i, one := range g.coverage.Undocumented {
+		if one.Pos == at && one.Handler == handler {
+			g.coverage.Undocumented[i].Routes = append(one.Routes, g.route)
+			return
+		}
+	}
+	g.coverage.Undocumented = append(g.coverage.Undocumented, Undocumented{Pos: at, Handler: handler, Routes: []string{g.route}})
+	if g.cfg.RequireSummaries {
+		g.warn(pos, fmt.Sprintf("the handler %s has no summary: start its doc comment with one, or add //openapi:summary", handler))
+	}
 }
 
 // operationID names an operation whose route has no name after its
@@ -494,8 +623,10 @@ func operationID(pkgPath, symbol string) string {
 
 // tag groups the operation with the others its package handles, and
 // describes the group with the package's doc comment. Routes declared in
-// the routes package itself are grouped by their first path segment.
-func (b *builder) tag(pkg *packages.Package, route web.Route) []string {
+// the routes package itself are grouped by their first path segment. A
+// //openapi:tag on the package renames its group, and on the handler
+// chooses the handler's groups.
+func (b *builder) tag(pkg *packages.Package, route web.Route, list []*directive) []string {
 	name, description := "", ""
 	if pkg != nil && pkg.Name != "routes" && pkg.Name != "main" {
 		name = pkg.Name
@@ -507,11 +638,37 @@ func (b *builder) tag(pkg *packages.Package, route web.Route) []string {
 		}
 		name = segments[0]
 	}
-	if name == "" || strings.HasPrefix(name, "{") {
-		return nil
+	if name != "" && !strings.HasPrefix(name, "{") {
+		name = strings.ToUpper(name[:1]) + name[1:]
+	} else {
+		name = ""
 	}
-	name = strings.ToUpper(name[:1]) + name[1:]
-	b.g.tags[name] = cmp.Or(b.g.tags[name], description)
 
-	return []string{name}
+	var renamed string
+	var chosen []string
+	for _, d := range named(list, "tag") {
+		if pkg != nil && slices.Contains(b.g.packageDirectives[pkg][token.NoPos], d) {
+			renamed = cmp.Or(renamed, d.args)
+		} else if !slices.Contains(chosen, d.args) {
+			chosen = append(chosen, d.args)
+		}
+	}
+	name = cmp.Or(renamed, name)
+
+	if len(chosen) == 0 {
+		if name == "" {
+			return nil
+		}
+		chosen = []string{name}
+	}
+	for _, one := range chosen {
+		// The package's doc comment describes the package's own group.
+		if one == name {
+			b.g.tags[one] = cmp.Or(b.g.tags[one], description)
+		} else if _, ok := b.g.tags[one]; !ok {
+			b.g.tags[one] = ""
+		}
+	}
+
+	return chosen
 }

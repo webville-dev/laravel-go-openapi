@@ -1,0 +1,59 @@
+handlers/misuse/misuse.go:27: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:29: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:31: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:33: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:39: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:41: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:43: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:45: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:47: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:49: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:51: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:53: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:57: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/misuse.go:10: //openapi:hide applies to a handler or a package, not to a group of declarations
+handlers/misuse/misuse.go:15: //openapi:summary applies to a handler, not to a type
+handlers/misuse/misuse.go:17: //openapi:freeform restates what the code shows: Name is string, whose JSON the generator reads. Remove it
+handlers/misuse/misuse.go:19: //openapi:type Other contradicts the code: Other is Other, whose JSON the generator reads. The code's type is kept
+handlers/misuse/misuse.go:21: //openapi:type "x" | "y" contradicts the code: Count is int, which can't be "x". The code's type is kept
+handlers/misuse/misuse.go:23: //openapi:example "five" contradicts the code: Size is integer, and the example is a string. It is left out
+handlers/misuse/misuse.go:26: Both has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied
+handlers/misuse/misuse.go:28: //openapi:type "a" | Other: it mixes types and values: list the types a value holds, or the values a field takes
+handlers/misuse/misuse.go:30: //openapi:type a=Other | b=Other: a=Other gives a value of a property that isn't named: start with the property, as in subject_type: task=TaskSubject | ...
+handlers/misuse/misuse.go:32: //openapi:type kind: Other | Thing: with kind: every type needs the value of kind that goes with it, as in task=TaskSubject
+handlers/misuse/misuse.go:34: //openapi:type missing: a=Other | b=Wide: the struct has no property missing: chosen accepts any value
+handlers/misuse/misuse.go:36: //openapi:type Other | Wide: a Wide has every property an Other must have, so a value can match both: the union is written as anyOf. Name the property that tells them apart, as in kind: a=A | b=B
+handlers/misuse/misuse.go:38: //openapi:type Nope: it names Nope, which isn't a type this file can see
+handlers/misuse/misuse.go:40: //openapi:type models.User: it names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
+handlers/misuse/misuse.go:42: //openapi:type "fixture/nowhere".User: it names "fixture/nowhere".User, but the application has no package "fixture/nowhere"
+handlers/misuse/misuse.go:44: //openapi:type "fixture/handlers/misuse".hidden: it names "fixture/handlers/misuse".hidden, but "fixture/handlers/misuse" has no exported type hidden
+handlers/misuse/misuse.go:46: //openapi:type Other |: a member is missing between two |
+handlers/misuse/misuse.go:48: //openapi:example {"a": isn't JSON: write the example as it is sent, such as "text", 5, or [1, 2]
+handlers/misuse/misuse.go:50: //openapi:type needs the types or values, such as TaskSubject | CommentSubject | nil
+handlers/misuse/misuse.go:52: //openapi:freeform takes no arguments: remove "please"
+handlers/misuse/misuse.go:54: //openapi:hide applies to a handler or a package, not to a field
+handlers/misuse/misuse.go:56: //openapi:type applies to a type or a field, not to several fields at once: declare each field on its own line
+handlers/misuse/misuse.go:58: //openapi:deprecated applies to a handler, a type, or a field, not to an embedded field
+handlers/misuse/misuse.go:78: //openapi:type "low" | "high" restates what the code shows: remove it
+handlers/misuse/misuse.go:80: //openapi:type "urgent" contradicts the code: the rules of Tone take "calm", "firm". The rules' values are kept
+handlers/misuse/misuse.go:82: //openapi:example "loud" contradicts the code: Voice is one of "soft". It is left out
+handlers/misuse/misuse.go:96: //openapi:sumary isn't a directive: did you mean //openapi:summary?
+handlers/misuse/misuse.go:98: //openapi:summary is given twice: the first is used
+handlers/misuse/misuse.go:99: //openapi:response 422 restates what the code shows: remove it
+handlers/misuse/misuse.go:100: //openapi:response 201 Thing restates what the code shows: remove it
+handlers/misuse/misuse.go:101: //openapi:response 200 Other says the body is Other, but the code answers 200 with Thing: the code's is kept
+handlers/misuse/misuse.go:102: //openapi:response needs a status first, such as 403: "ok" isn't one
+handlers/misuse/misuse.go:103: //openapi:response 204 has a body, and a 204 response never has one: remove Thing
+handlers/misuse/misuse.go:104: //openapi:response 200 @error: @error is Laravel's error body, which only a status of 400 or more has
+handlers/misuse/misuse.go:105: //openapi:response has the body @missing: the bodies are @error, @empty, a media type such as text/csv, or a Go type
+handlers/misuse/misuse.go:106: //openapi:response names Nope, which isn't a type this file can see
+handlers/misuse/misuse.go:107: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
+handlers/misuse/misuse.go:108: //openapi:nonsense isn't a directive: the directives are deprecated, description, example, freeform, hide, response, summary, tag, type
+handlers/misuse/misuse.go:124: "// openapi:tag Things" is an ordinary comment, and shows up in the description: write //openapi:tag Things
+handlers/misuse/misuse.go:126: //openapi:summary Shows a thing restates the doc comment's first sentence: remove it
+handlers/misuse/misuse.go:127: //openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them
+handlers/misuse/misuse.go:129: //openapi:response isn't in the doc comment of a handler or a middleware: a blank line may separate it from the declaration
+handlers/misuse/misuse.go:133: //openapi:summary isn't in the doc comment of a handler: a blank line may separate it from the declaration
+handlers/misuse/misuse.go:141: helper can't be a route's handler, so //openapi:summary has no effect: a handler is a func(*web.Request) *web.Response
+middleware/middleware.go:8: Gate is a middleware, which takes //openapi:response alone: //openapi:summary has no effect
+middleware/middleware.go:16: Unused can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method

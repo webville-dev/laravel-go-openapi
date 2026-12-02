@@ -56,3 +56,18 @@ func Limit(n int) web.Middleware {
 		return next(r)
 	})
 }
+
+// Quota turns a tenant away once it has used its allowance.
+//
+//openapi:response 429 "The tenant is over its quota."
+type Quota struct {
+	over func(r *web.Request) *web.Response
+}
+
+func (q Quota) Handle(r *web.Request, next web.Next) *web.Response {
+	if res := q.over(r); res != nil {
+		return res
+	}
+
+	return next(r)
+}

@@ -27,7 +27,14 @@ type document struct {
 func documentOf(t *testing.T, cfg generator.Config, routes ...web.Route) document {
 	t.Helper()
 
-	dir, err := filepath.Abs("testdata/app")
+	return documentIn(t, "testdata/app", cfg, routes...)
+}
+
+// documentIn generates the document of the fixture application in dir.
+func documentIn(t *testing.T, dir string, cfg generator.Config, routes ...web.Route) document {
+	t.Helper()
+
+	dir, err := filepath.Abs(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

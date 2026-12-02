@@ -274,6 +274,9 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 		if paginated := g.paginator(t, m, at); paginated != nil {
 			return paginated
 		}
+		if schema, ok := g.declaredType(t, m); ok {
+			return schema
+		}
 		if schema := g.encoded(t, m, at); schema != nil {
 			return schema
 		}
@@ -321,7 +324,7 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 		return &spec.Schema{Type: "object", AdditionalProperties: g.schema(t.Elem(), m, at)}
 
 	case *types.Struct:
-		return g.object(t, m, nil)
+		return g.object(t, m, nil, "")
 
 	case *types.Interface:
 		g.warn(at, "the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it")
@@ -522,15 +525,53 @@ func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token
 	if m == request {
 		rules = g.rulesOf(t)
 	}
-	schema := g.object(st, m, rules)
+	schema := g.object(st, m, rules, name)
 	schema.Description = describe(g.docs[t.Obj().Pos()], t.Obj().Name())
+	schema = g.annotate(schema, g.directives[t.Obj().Pos()], g.docs[t.Obj().Pos()], t.Obj().Name())
 	g.schemas.Set(name, schema)
 
 	return spec.Ref(name)
 }
 
-// object returns the schema of a struct's fields.
-func (g *generator) object(st *types.Struct, m mode, rules map[*types.Var]*fieldRules) *spec.Schema {
+// declaredType returns the schema that a type's own directives give it:
+// //openapi:type or //openapi:freeform on an interface or a type that
+// writes its own JSON, and //openapi:type with values on a string or a
+// number.
+func (g *generator) declaredType(t *types.Named, m mode) (*spec.Schema, bool) {
+	list := g.directives[t.Obj().Pos()]
+	if len(list) == 0 {
+		return nil, false
+	}
+	doc := g.docs[t.Obj().Pos()]
+
+	schema, ok := g.intended(list, t, m, t.Obj().Name())
+	if !ok {
+		typed := first(list, "type")
+		u, valid := (*union)(nil), false
+		if typed != nil && first(list, "freeform") == nil && !g.opaque(t, m) {
+			u, valid = g.union(typed)
+		}
+		basic, isBasic := t.Underlying().(*types.Basic)
+		if !valid || !u.literal || !isBasic {
+			return nil, false
+		}
+		if len(g.constants(t)) > 0 {
+			g.diagnose(typed.pos, fmt.Sprintf("%s contradicts the code: %s is one of its constants. The constants are kept", typed, t.Obj().Name()))
+			return nil, false
+		}
+		narrowed := g.narrow(g.schema(basic, m, typed.pos), basic, nil, u, t.Obj().Name())
+		schema = narrowed
+	}
+
+	described := *schema
+	described.Description = describe(doc, t.Obj().Name())
+
+	return g.annotate(&described, list, doc, t.Obj().Name()), true
+}
+
+// object returns the schema of a struct's fields. parent is the name of
+// the struct's component, or "" for a struct without one.
+func (g *generator) object(st *types.Struct, m mode, rules map[*types.Var]*fieldRules, parent string) *spec.Schema {
 	schema := &spec.Schema{Type: "object"}
 	fields := g.fields(st, m)
 	if len(fields) > 0 {
@@ -543,6 +584,7 @@ func (g *generator) object(st *types.Struct, m mode, rules map[*types.Var]*field
 			schema.Required = append(schema.Required, field.name)
 		}
 	}
+	g.discriminate(schema, parent, fields, m)
 
 	return schema
 }
@@ -559,10 +601,29 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 		nullable = false
 	}
 
-	schema = g.schema(inner, m, f.v.Pos())
+	// A directive says what an open type holds, or which values a string
+	// or a number takes, where the code doesn't.
+	list := g.directives[f.v.Pos()]
+	var values *union
+	schema, declared := g.intended(list, inner, m, f.v.Name())
+	if !declared {
+		if typed := first(list, "type"); typed != nil && first(list, "freeform") == nil && !g.opaque(inner, m) {
+			if u, ok := g.union(typed); ok && u.literal {
+				values = u
+			}
+		}
+		schema = g.schema(inner, m, f.v.Pos())
+	}
+
 	if m == request {
 		rule := rules[f.v]
 		if rule != nil {
+			if values != nil {
+				// The directive answers for the values the rules build.
+				for unread := rule; unread != nil; unread = unread.each {
+					unread.unread = nil
+				}
+			}
 			g.report(rule)
 			schema = g.constrain(schema, inner, rule, f.name)
 			// A required field can't be null, and a Sometimes field is
@@ -575,6 +636,9 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 		// A nil pointer with omitzero is left out, so it is never null.
 		nullable = nullable && !f.optional
 	}
+	if values != nil {
+		schema = g.narrow(schema, inner, rules[f.v], values, f.v.Name())
+	}
 	if nullable {
 		schema = spec.Nullable(schema)
 	}
@@ -586,6 +650,21 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 			// The component has a description of its own.
 			copied.Description = doc
 		}
+		schema = &copied
+	}
+	if len(list) > 0 {
+		annotated := g.annotate(schema, list, g.docs[f.v.Pos()], f.v.Name())
+		if described := named(list, "description"); len(described) > 0 && schema.Ref == "" && schema.Description != "" {
+			// The schema's own sentences, such as a length limit, follow
+			// the description that replaces the doc comment's.
+			own := strings.TrimPrefix(strings.TrimPrefix(schema.Description, describe(g.docs[f.v.Pos()], f.v.Name())), "\n\n")
+			annotated.Description = strings.Join(slicesDeleteEmpty([]string{text(described), own}), "\n\n")
+			annotated.Description, _ = deprecation(list, "", annotated.Description)
+		}
+		schema = annotated
+	} else if _, deprecated := deprecation(nil, g.docs[f.v.Pos()], ""); deprecated {
+		copied := *schema
+		copied.Deprecated = true
 		schema = &copied
 	}
 

@@ -96,7 +96,7 @@ func (b *builder) middleware() {
 			continue
 		}
 
-		fn, why := b.g.middlewareFunc(bare)
+		fn, site, why := b.g.middlewareFunc(bare)
 		decl, ok := b.g.funcs[fn]
 		if fn == nil || !ok {
 			b.g.warn(token.NoPos, fmt.Sprintf("the middleware %s couldn't be read (%s), so the errors it answers with aren't documented: declare it as a type or a function", name, why))
@@ -108,26 +108,28 @@ func (b *builder) middleware() {
 		b.errorsOnly = true
 		b.walk(decl, nil, nil, 0)
 		b.errorsOnly = false
+		b.declare(b.g.declaredResponses(b.g.directives[site]))
 	}
 }
 
 // middlewareFunc finds the function that runs a middleware of the
-// application's: the Handle method of a type, or a function.
-func (g *generator) middlewareFunc(name string) (fn *types.Func, why string) {
+// application's: the Handle method of a type, or a function. site is where
+// the middleware is declared, which its directives are filed under.
+func (g *generator) middlewareFunc(name string) (fn *types.Func, site token.Pos, why string) {
 	path, symbol := splitHandler(name)
 	if closure.MatchString(symbol) || strings.Contains(symbol, ".func") {
-		return nil, "it is a closure, which the route table can't name"
+		return nil, token.NoPos, "it is a closure, which the route table can't name"
 	}
 	pkg := g.pkgs[path]
 	if pkg == nil {
-		return nil, "its package's source couldn't be read"
+		return nil, token.NoPos, "its package's source couldn't be read"
 	}
 
 	receiver, method, isMethod := strings.Cut(strings.NewReplacer("(", "", ")", "", "*", "").Replace(symbol), ".")
 	switch obj := pkg.Types.Scope().Lookup(receiver).(type) {
 	case *types.Func:
 		if !isMethod {
-			return obj.Origin(), ""
+			return obj.Origin(), obj.Pos(), ""
 		}
 	case *types.TypeName:
 		if !isMethod {
@@ -135,11 +137,11 @@ func (g *generator) middlewareFunc(name string) (fn *types.Func, why string) {
 		}
 		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(obj.Type()), true, pkg.Types, method)
 		if fn, ok := found.(*types.Func); ok {
-			return fn.Origin(), ""
+			return fn.Origin(), obj.Pos(), ""
 		}
 	}
 
-	return nil, "it wasn't found in its package"
+	return nil, token.NoPos, "it wasn't found in its package"
 }
 
 // secure documents the authentication that a middleware asks for.

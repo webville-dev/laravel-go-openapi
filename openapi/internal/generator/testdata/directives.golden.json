@@ -1,0 +1,415 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API",
+    "version": "1.0.0"
+  },
+  "tags": [
+    {
+      "name": "Audit"
+    },
+    {
+      "name": "Events"
+    },
+    {
+      "name": "Reports",
+      "description": "Says with directives what its code can't."
+    }
+  ],
+  "paths": {
+    "/api/events": {
+      "get": {
+        "operationId": "annotated.index",
+        "summary": "List the events",
+        "description": "Newest first.\n\nStaff see every tenant's.",
+        "tags": [
+          "Events",
+          "Audit"
+        ],
+        "responses": {
+          "200": {
+            "description": "The events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "The plan doesn't include the audit trail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "429": {
+            "description": "The tenant is over its quota.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The trail is being rebuilt.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events/search": {
+      "get": {
+        "operationId": "annotated.search",
+        "summary": "Finds events",
+        "tags": [
+          "Reports"
+        ],
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Ignored when it isn't valid.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "at",
+                "-at"
+              ]
+            },
+            "x-lenient": true
+          },
+          {
+            "name": "kinds[]",
+            "in": "query",
+            "description": "Ignored when it isn't valid.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "order",
+                  "refund"
+                ]
+              }
+            },
+            "x-lenient": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events/{event}": {
+      "get": {
+        "operationId": "annotated.show",
+        "summary": "Shows an event",
+        "description": "Deprecated: Use the list.",
+        "tags": [
+          "Reports"
+        ],
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "description": "An error, as Laravel renders it for an API client.",
+        "type": "object",
+        "properties": {
+          "message": {
+            "description": "What went wrong, such as \"Not Found\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "Event": {
+        "description": "One entry of the audit trail.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "description": "Says which type Payload holds.",
+            "type": "string",
+            "enum": [
+              "order",
+              "refund"
+            ]
+          },
+          "payload": {
+            "description": "What happened, or null once it has been purged."
+          },
+          "changes": {
+            "description": "The fields that changed, by name.",
+            "type": "object",
+            "additionalProperties": {},
+            "examples": [
+              {
+                "status": "paid"
+              }
+            ]
+          },
+          "attachment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Note"
+              },
+              {
+                "$ref": "#/components/schemas/Link"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actor": {
+            "$ref": "#/components/schemas/User"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "high"
+            ],
+            "examples": [
+              "high",
+              "low"
+            ]
+          },
+          "priority": {
+            "description": "Deprecated: Use level.",
+            "type": "integer",
+            "format": "int64",
+            "deprecated": true
+          },
+          "meta": {
+            "description": "Writes its own JSON.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "Source": {
+            "description": "Where an event came from.",
+            "examples": [
+              "webhook"
+            ]
+          },
+          "legacy": {
+            "description": "Deprecated: Use id.",
+            "type": "string",
+            "deprecated": true
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "payload",
+          "changes",
+          "attachment",
+          "actor",
+          "level",
+          "priority",
+          "meta",
+          "Source",
+          "legacy"
+        ],
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EventPayloadOrder"
+          },
+          {
+            "$ref": "#/components/schemas/EventPayloadRefund"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "order": "#/components/schemas/EventPayloadOrder",
+            "refund": "#/components/schemas/EventPayloadRefund"
+          }
+        }
+      },
+      "EventPayloadOrder": {
+        "description": "An Event when its kind is \"order\".",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "order"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "payload"
+        ]
+      },
+      "EventPayloadRefund": {
+        "description": "An Event when its kind is \"refund\".",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "refund"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefundPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "payload"
+        ]
+      },
+      "Link": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "Note": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "OrderPayload": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "total"
+        ]
+      },
+      "RefundPayload": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "User": {
+        "description": "A member of the support team.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ]
+      }
+    }
+  }
+}

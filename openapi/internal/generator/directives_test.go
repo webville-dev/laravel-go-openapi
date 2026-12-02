@@ -1,0 +1,241 @@
+package generator_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.laravel.com/web"
+
+	"github.com/example/laravel-openapi/internal/generator"
+	"github.com/example/laravel-openapi/internal/spec"
+)
+
+// annotated are the routes of the fixture's package that uses directives.
+var annotated = []web.Route{
+	get("/api/events", "fixture/handlers/annotated.Index", "fixture/middleware.Quota"),
+	get("/api/events/search", "fixture/handlers/annotated.Search"),
+	get("/api/events/internal", "fixture/handlers/annotated.Internal"),
+	get("/api/events/{event}", "fixture/handlers/annotated.Show"),
+	get("/api/debug", "fixture/handlers/hidden.Debug"),
+}
+
+// A directive says what the code can't, and the document has no warnings
+// left.
+func TestDirectivesSayWhatTheCodeCant(t *testing.T) {
+	cfg := generator.Config{Dir: "testdata/app"}
+	result, err := generator.Generate(cfg, annotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := spec.Marshal(result.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "directives.golden.json", string(encoded))
+	if len(result.Warnings) > 0 {
+		t.Errorf("the warnings are %v, want none", result.Warnings)
+	}
+}
+
+func TestProseDirectivesReplaceTheDocComment(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, annotated...)
+	index := func(path ...string) any { return doc.at(append([]string{"paths", "/api/events", "get"}, path...)...) }
+
+	equal(t, "the summary", index("summary"), "List the events")
+	// Each //openapi:description is a line, and an empty one a paragraph break.
+	equal(t, "the description", index("description"), "Newest first.\n\nStaff see every tenant's.")
+	// A handler's tags replace its package's, which //openapi:tag renames.
+	equal(t, "the tags", index("tags"), []string{"Events", "Audit"})
+	equal(t, "the package's tag", doc.at("paths", "/api/events/search", "get", "tags"), []string{"Reports"})
+	equal(t, "the tags' descriptions", doc.at("tags"), []map[string]string{
+		{"name": "Audit"},
+		{"name": "Events"},
+		{"name": "Reports", "description": "Says with directives what its code can't."},
+	})
+
+	show := func(path ...string) any {
+		return doc.at(append([]string{"paths", "/api/events/{event}", "get"}, path...)...)
+	}
+	equal(t, "deprecated", show("deprecated"), true)
+	equal(t, "the reason", show("description"), "Deprecated: Use the list.")
+}
+
+func TestHideLeavesAnOperationOut(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, annotated...)
+
+	// By the handler, and by the package.
+	equal(t, "the hidden handler", doc.at("paths", "/api/events/internal"), nil)
+	equal(t, "the hidden package", doc.at("paths", "/api/debug"), nil)
+	equal(t, "the hidden package's component", doc.schema("Debug"), nil)
+}
+
+func TestResponseDirectivesAddWhatTheWalkCantSee(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, annotated...)
+	response := func(status string, path ...string) any {
+		return doc.at(append([]string{"paths", "/api/events", "get", "responses", status}, path...)...)
+	}
+
+	equal(t, "the statuses", doc.statuses("/api/events", "get"), []string{"200", "402", "409", "429", "503"})
+	// A Go type fills in the body that the handler passes as any.
+	equal(t, "200", response("200"), map[string]any{
+		"description": "The events.",
+		"content": map[string]any{"application/json": map[string]any{
+			"schema": map[string]any{"type": "array", "items": map[string]string{"$ref": "#/components/schemas/Event"}},
+		}},
+	})
+	// An error status has Laravel's error body unless it says otherwise.
+	equal(t, "402", response("402", "content", "application/json", "schema", "$ref"), "#/components/schemas/Error")
+	equal(t, "402", response("402", "description"), "The plan doesn't include the audit trail.")
+	equal(t, "409", response("409"), map[string]string{"description": "Conflict"})
+	equal(t, "503", response("503", "content"), map[string]any{"text/plain": map[string]any{"schema": map[string]string{"type": "string"}}})
+	// A middleware's directive is on every route behind it.
+	equal(t, "429", response("429", "description"), "The tenant is over its quota.")
+
+	// @error with a description, on a status the walk didn't find.
+	equal(t, "404", doc.at("paths", "/api/events/{event}", "get", "responses", "404", "description"), "No such event.")
+}
+
+func TestTypeDirectivesDescribeOpenValues(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, annotated...)
+	property := func(name string, path ...string) any {
+		return doc.schema("Event", append([]string{"properties", name}, path...)...)
+	}
+	ref := func(name string) map[string]string { return map[string]string{"$ref": "#/components/schemas/" + name} }
+	null := map[string]string{"type": "null"}
+
+	// A sibling property chooses the type: the struct is oneOf a case for
+	// each value, and the discriminator maps each value to its case.
+	equal(t, "the cases", doc.schema("Event", "oneOf"), []any{ref("EventPayloadOrder"), ref("EventPayloadRefund")})
+	equal(t, "the discriminator", doc.schema("Event", "discriminator"), map[string]any{
+		"propertyName": "kind",
+		"mapping": map[string]string{
+			"order":  "#/components/schemas/EventPayloadOrder",
+			"refund": "#/components/schemas/EventPayloadRefund",
+		},
+	})
+	equal(t, "a case", doc.schema("EventPayloadOrder"), map[string]any{
+		"description": `An Event when its kind is "order".`,
+		"type":        "object",
+		"properties": map[string]any{
+			"kind":    map[string]string{"type": "string", "const": "order"},
+			"payload": map[string]any{"anyOf": []any{ref("OrderPayload"), null}},
+		},
+		"required": []string{"kind", "payload"},
+	})
+	equal(t, "the property that chooses", property("kind", "enum"), []string{"order", "refund"})
+	equal(t, "the chosen property", property("payload"), map[string]string{"description": "What happened, or null once it has been purged."})
+
+	// Types that nothing chooses between are oneOf.
+	equal(t, "a union", property("attachment"), map[string]any{"oneOf": []any{ref("Note"), ref("Link"), null}})
+	// A type of a package the file doesn't import is named by its path.
+	equal(t, "a type by its path", property("actor"), ref("User"))
+	// Values are an enum.
+	equal(t, "values", property("level", "enum"), []string{"low", "high"})
+	// On a type that writes its own JSON, and on an interface.
+	equal(t, "a type", property("meta"), map[string]any{
+		"description":          "Writes its own JSON.",
+		"type":                 "object",
+		"additionalProperties": map[string]string{"type": "string"},
+	})
+	equal(t, "an interface", property("Source"), map[string]any{"description": "Where an event came from.", "examples": []string{"webhook"}})
+
+	// The values of a rule that is built when the request arrives.
+	equal(t, "sort", doc.parameter("/api/events/search", "get", "sort")["schema"], map[string]any{"type": "string", "enum": []string{"at", "-at"}})
+	equal(t, "a list's values", doc.parameter("/api/events/search", "get", "kinds[]")["schema"], map[string]any{
+		"type": "array", "items": map[string]any{"type": "string", "enum": []string{"order", "refund"}},
+	})
+}
+
+func TestFreeformExampleDescriptionAndDeprecated(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, annotated...)
+	property := func(name string) any { return doc.schema("Event", "properties", name) }
+
+	equal(t, "freeform", property("changes"), map[string]any{
+		"description":          "The fields that changed, by name.",
+		"type":                 "object",
+		"additionalProperties": map[string]any{},
+		"examples":             []any{map[string]string{"status": "paid"}},
+	})
+	// A string's example is JSON or the text itself.
+	equal(t, "examples", doc.schema("Event", "properties", "level", "examples"), []string{"high", "low"})
+	equal(t, "a type's description", doc.schema("Event", "description"), "One entry of the audit trail.")
+	equal(t, "deprecated", property("priority"), map[string]any{
+		"description": "Deprecated: Use level.", "type": "integer", "format": "int64", "deprecated": true,
+	})
+	// Go's own Deprecated: paragraph says the same.
+	equal(t, "Deprecated:", doc.schema("Event", "properties", "legacy", "deprecated"), true)
+}
+
+// misused are the routes of the fixture application whose directives are
+// wrong.
+var misused = []web.Route{
+	post("/api/things", "fixture/handlers/misuse.Store", "fixture/middleware.Gate"),
+	get("/api/things/{thing}", "fixture/handlers/misuse.Show"),
+	get("/api/detached", "fixture/handlers/misuse.Detached"),
+}
+
+// Every directive that is misspelled, misplaced, malformed, redundant, or
+// at odds with the code is reported.
+func TestMisusedDirectivesAreReported(t *testing.T) {
+	doc := documentIn(t, "testdata/misuse", generator.Config{}, misused...)
+
+	golden(t, "misuse.golden.txt", strings.Join(doc.warnings, "\n")+"\n")
+}
+
+// A fact that the code proves beats a directive.
+func TestTheCodeBeatsADirective(t *testing.T) {
+	doc := documentIn(t, "testdata/misuse", generator.Config{}, misused...)
+	property := func(component, name string, path ...string) any {
+		return doc.schema(component, append([]string{"properties", name}, path...)...)
+	}
+
+	equal(t, "a typed field", property("Thing", "other"), map[string]string{"$ref": "#/components/schemas/Other"})
+	equal(t, "a string", property("Thing", "name"), map[string]string{"type": "string"})
+	equal(t, "a number", property("Thing", "count", "enum"), nil)
+	equal(t, "an example of another type", property("Thing", "size", "examples"), nil)
+	equal(t, "the rules' values", property("Form", "tone", "enum"), []string{"calm", "firm"})
+	equal(t, "an example the rules refuse", property("Form", "voice", "examples"), nil)
+	equal(t, "the body", doc.at("paths", "/api/things", "post", "responses", "200", "content", "application/json", "schema", "$ref"), "#/components/schemas/Thing")
+	equal(t, "the statuses", doc.statuses("/api/things", "post"), []string{"200", "201", "403", "422"})
+	// A middleware takes //openapi:response and nothing else.
+	equal(t, "the middleware's summary", doc.at("paths", "/api/things", "post", "summary"), "Save a thing")
+
+	// Types that could pass for each other are anyOf.
+	equal(t, "an ambiguous union", property("Thing", "either"), map[string]any{"anyOf": []any{
+		map[string]string{"$ref": "#/components/schemas/Other"},
+		map[string]string{"$ref": "#/components/schemas/Wide"},
+	}})
+	// A comment with a space isn't a directive, and stays where it is.
+	if description, _ := doc.at("paths", "/api/things/{thing}", "get", "description").(string); !strings.Contains(description, "openapi:tag Things") {
+		t.Errorf("the description is %q, want the comment kept", description)
+	}
+}
+
+func TestCoverageCountsTheSummaries(t *testing.T) {
+	dir, err := filepath.Abs("testdata/misuse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := generator.Generate(generator.Config{Dir: dir}, misused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "the coverage", result.Coverage, generator.Coverage{
+		Operations: 3,
+		Summarized: 2,
+		Undocumented: []generator.Undocumented{
+			{Pos: "handlers/misuse/misuse.go:135", Handler: "misuse.Detached", Routes: []string{"GET /api/detached"}},
+		},
+	})
+	equal(t, "the line", result.Coverage.Undocumented[0].String(), "handlers/misuse/misuse.go:135: misuse.Detached (GET /api/detached)")
+
+	// A missing summary is a warning only when the application asks.
+	missing := "the handler misuse.Detached has no summary"
+	if doc := documentIn(t, dir, generator.Config{}, misused...); doc.warned(missing) {
+		t.Errorf("a missing summary is a warning without RequireSummaries")
+	}
+	if doc := documentIn(t, dir, generator.Config{RequireSummaries: true}, misused...); !doc.warned(missing) {
+		t.Errorf("the warnings are %v, want one for the missing summary", doc.warnings)
+	}
+}

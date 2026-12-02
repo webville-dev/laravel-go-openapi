@@ -52,6 +52,8 @@ type builder struct {
 	errorsOnly bool
 	// signed marks an operation that a signed URL reaches.
 	signed bool
+	// declared are the responses that the handler's directives declare.
+	declared []declared
 }
 
 // outcome is the responses of one status.
@@ -878,7 +880,13 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 	var schema *spec.Schema
 	switch {
 	case value != nil:
+		mark := len(b.g.warnings)
 		schema = b.g.valueSchema(f, value)
+		if isOpenSchema(schema) && b.declares(cmp.Or(f.statuses[call], f.status, status)) {
+			// A directive says what the value is, where its type doesn't.
+			b.g.forget(mark)
+			return
+		}
 	case strings.HasPrefix(media, "text/"):
 		schema = &spec.Schema{Type: "string"}
 	case media != "":
