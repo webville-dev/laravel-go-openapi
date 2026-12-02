@@ -82,6 +82,10 @@ type frame struct {
 	typeArgs map[*types.TypeParam]types.Type
 	// assigned are the local variables assigned once, with the expression.
 	assigned map[types.Object]ast.Expr
+	// initial are the values that variables are declared with and never
+	// assigned again, including those whose address is taken: what a
+	// struct holds before the query string is read into it.
+	initial map[types.Object]ast.Expr
 	// statuses are the statuses that WithStatus gives responses, by the
 	// call that builds the response.
 	statuses map[*ast.CallExpr]int
@@ -132,6 +136,7 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		args:     map[*types.Var]argument{},
 		typeArgs: map[*types.TypeParam]types.Type{},
 		assigned: map[types.Object]ast.Expr{},
+		initial:  map[types.Object]ast.Expr{},
 		statuses: map[*ast.CallExpr]int{},
 		media:    map[*ast.CallExpr]string{},
 		status:   status,
@@ -228,6 +233,8 @@ func (f *frame) collect() {
 		// value before its first assignment here.
 		if count != 1 || f.assigned[obj] == nil || !declared[obj] {
 			f.mutated[obj] = true
+		} else {
+			f.initial[obj] = f.assigned[obj]
 		}
 	}
 	for obj := range f.mutated {
@@ -617,7 +624,7 @@ func (f *frame) defaults(expr ast.Expr) map[string]any {
 	}
 	value := ast.Unparen(unary.X)
 	if id, ok := value.(*ast.Ident); ok {
-		value = f.assigned[f.info().ObjectOf(id)]
+		value = f.initial[f.info().ObjectOf(id)]
 	}
 	lit, ok := value.(*ast.CompositeLit)
 	if !ok {

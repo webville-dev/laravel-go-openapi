@@ -456,3 +456,13 @@ var fixes = []web.Route{
 	post("/api/teams", "fixture/handlers/patterns.Store"),
 	get("/api/verify/{id}/{hash}", "fixture/handlers/links.Verify"),
 }
+
+// The values a struct holds before the query string is read into it are
+// the parameters' defaults.
+func TestQueryDefaultsAreReadFromTheStructReadInto(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, get("/api/listing", "fixture/handlers/enums.List"))
+
+	equal(t, "sort", doc.parameter("/api/listing", "get", "sort")["schema"], map[string]string{"type": "string", "default": "newest"})
+	equal(t, "size", doc.parameter("/api/listing", "get", "size")["schema"], map[string]any{"type": "integer", "format": "int64", "default": 20})
+	doc.wantWarnings()
+}

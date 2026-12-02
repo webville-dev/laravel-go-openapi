@@ -89,3 +89,19 @@ func Store(r *web.Request) *web.Response {
 
 	return web.Created(form)
 }
+
+// Listing is how a list is ordered and cut.
+type Listing struct {
+	Sort string `json:"sort"`
+	Size int    `json:"size"`
+}
+
+// List reads its filters over their defaults.
+func List(r *web.Request) *web.Response {
+	filters := Listing{Sort: "newest", Size: 20}
+	if err := r.QueryInto(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(filters)
+}
