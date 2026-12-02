@@ -2,8 +2,9 @@
 
 Generates an OpenAPI 3.1 document from a Laravel Go application's own code:
 its route table, handlers, form structs, `Rules()` methods, and response
-types. There are no annotations and no YAML to maintain, and handlers stay
-`func(*web.Request) *web.Response`.
+types. There is no YAML to maintain, and handlers stay
+`func(*web.Request) *web.Response`. Where the code can't say something, a
+[`//openapi:` directive](#directives) in a doc comment does.
 
 The package adds:
 
@@ -77,7 +78,8 @@ same bytes: the document never reads the environment.
 | `--output path` | Write to `path` instead of `Options.Output` |
 | `--stdout` | Print the document instead of writing it |
 | `--check` | Write nothing; exit 1 and show the first difference if the file is out of date or missing |
-| `--strict` | Exit 1 if anything in the API couldn't be read (see [Warnings](#warnings)) |
+| `--strict` | Exit 1 if anything in the API couldn't be read, or a directive is wrong (see [Warnings](#warnings)) |
+| `--undocumented` | List the handlers that have no summary (see [Summaries](#summaries)) |
 
 The command needs the Go toolchain and the application's source, so run it
 in development and CI, not from a deployed binary. The deployed binary
@@ -107,6 +109,7 @@ func TestTheCommittedDocumentIsUpToDate(t *testing.T) {
 | `Include` | the API group's routes | | Reports whether a route is documented |
 | `ExactLengths` | `false` | | See [Trimmed lengths](#trimmed-lengths) |
 | `SessionCookie` | `laravel_session` | | The cookie named by the session security scheme |
+| `RequireSummaries` | `false` | | Makes each handler without a summary a warning (see [Summaries](#summaries)) |
 
 A variable, when set, overrides its option.
 
@@ -134,7 +137,8 @@ two choices.
 | --- | --- |
 | `r.Validate[T]()`, `r.ValidateInto(&x)`, `r.Bind[T]()`, `r.BindInto(&x)` | `requestBody` with T's schema, as `application/json` |
 | A form with a `*web.Upload` or `[]*web.Upload` field | `multipart/form-data`, the field as `format: binary` |
-| `r.Query[T]()`, `r.QueryInto(&x)` | One query parameter per field; slices as `name[]`; defaults from the struct literal passed in |
+| `r.Query[T]()`, `r.QueryInto(&x)` | One query parameter per field; slices as `name[]`; defaults from the struct literal passed in. See [Query parameters](#query-parameters) |
+| `auth.VerifyEmail(r)`, the `middleware.ValidateSignature` middleware | A required `signature` and an optional `expires` query parameter, and the 401 and 403 of a link that isn't valid |
 | `r.Page(n)`, `r.PageNamed(...)` | A `page` query parameter, or `cursor` when the handler returns a cursor paginator |
 | `r.PathInt("id")` | An integer path parameter |
 | `model.FromRoute[M](r, "post")`, `{post:slug}`, `RouteKeyName()` | A path parameter with the bound column's type, and a 404 |
@@ -147,9 +151,9 @@ Read from the AST of the form's `Rules()` method.
 | --- | --- |
 | `Required` | `required`; and `minLength: 1`, as a blank string fails it |
 | `Min`, `Max`, `Between`, `Size` | By the field's type: length for strings, `minimum`/`maximum` for numbers, `minItems`/`maxItems` for slices |
-| `In`, `NotIn` | `enum`, `not: {enum}`. Typed constants are followed to their values |
+| `In`, `NotIn` | `enum`, `not: {enum}`. Typed constants are followed to their values, and so is a list that never changes: a package-level or local slice or array of constants that nothing assigns to, appends to, or takes the address of |
 | `Email`, `URL`, `UUID` | `format` |
-| `Regex` | `pattern` |
+| `Regex` | `pattern`, translated (see [Patterns](#patterns)) |
 | `MultipleOf` | `multipleOf` |
 | `Each(...)` | `items`; `Distinct` is `uniqueItems` |
 | `validation.Sometimes[T]` | Never required |
@@ -163,17 +167,74 @@ Read from the AST of the form's `Rules()` method.
 | `web.JSON(v)` | 200 with v's schema |
 | `web.Created(v)`, `web.NoContent()` | 201, 204 |
 | `.WithStatus(code)` | That status |
-| `web.Text`, `web.HTML`, `web.Redirect`, `web.File` | Their content types and statuses |
-| A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep |
-| `web.Abort(code)`, `web.Abortf`, `auth.Authorize` | That status, 403 for `Authorize`, with the error schema |
+| `web.Text`, `web.HTML`, `web.Redirect` | Their content types and statuses |
+| `web.File`, `web.Download`, `web.DiskFile`, `web.DiskDownload` | 200 with a binary body, and the 404 of a file that isn't there. The content type is that of a constant file name's extension, else `*/*` |
+| `web.Attachment`, `web.StreamDownload` | 200 with a binary body, typed the same way |
+| `web.Stream` | 200 with the content type that `WithHeader("Content-Type", ...)` sets, else `text/plain` |
+| `web.StreamJSON` | 200 with an array of the items' type |
+| `web.Events`, `web.StreamEvents` | 200 as `text/event-stream` |
+| A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep, with the arguments it is called with (see below) |
+| `web.Abort(code)`, `web.Abortf`, `web.Error{Status: code}` | That status, with the error schema |
+| `auth.Authorize` | 403, and whatever the policy it calls answers with. `DenyAsNotFound` is 404, `DenyWithStatus(code)` that status |
+| `First`, `Sole`, `Find`, `FindMorph`, `auth.Found` | 404, where the error reaches the response (see below) |
 | Validating a body | 422 with the validation error schema |
-| Reading the query | 400 |
+| Reading the query | 400, when a parameter is required |
 | Route model binding | 404 |
-| `auth.Via(...)` middleware | 401 and a `bearerAuth` security scheme |
-| `auth.Authenticate` middleware | 401 and a session cookie security scheme |
 
 Error bodies are the ones Laravel Go sends: `{"message": "..."}`, and for
 validation `{"message": "...", "errors": {"field": ["..."]}}`.
+
+**Only statements that can run are read.** A handler's body, and each
+helper's, is walked in order. A condition that is a constant, such as a
+helper's `if created` when it is called with `true`, chooses its branch, and
+nothing after a `return` is read. So a helper that answers 200 or 201 by an
+argument documents the one status each caller asks for.
+
+**A missing row is a 404 only where it fails the request.** `First`, `Sole`,
+and `Find` return `*db.NotFoundError`, which Laravel renders as 404 when it
+reaches `web.Fail`. The generator follows each error value from the call
+that made it: through assignments, `fmt.Errorf("...: %w", err)`,
+`errors.Join`, a helper's return, and the callback of `db.Transaction`. The
+404 is dropped on a path where the code has handled the miss, by
+`db.IsNotFound(err)`, `errors.Is(err, sql.ErrNoRows)`, or `errors.As` for
+`*db.NotFoundError`.
+
+### Middleware
+
+| Middleware | Document |
+| --- | --- |
+| `auth.Via(...)` | 401 and a `bearerAuth` security scheme |
+| `auth.Authenticate` | 401 and a session cookie security scheme |
+| `auth.RequireVerifiedEmail` | 401 and 403 |
+| `middleware.ValidateSignature` | 403, and the `signature` and `expires` parameters |
+| `middleware.Throttle` | 429 |
+| A middleware of the application: a type with a `Handle` method, or a function | The errors its body answers with, read as a handler's is. What it passes on from `next` is the handler's |
+
+A middleware built by a closure can't be read, and is a warning.
+`//openapi:response` on a middleware documents what it answers on every
+route behind it.
+
+### Query parameters
+
+A query parameter that fails its rules isn't an error unless it is
+required: Laravel drops it and carries on. The schema still says what a
+value must be to count, the description ends with "Ignored when it isn't
+valid.", and the parameter is marked `x-lenient: true`, so a contract test
+can tell a rule from a filter.
+
+### Patterns
+
+`rule.Regex` takes Go's RE2 syntax, and `pattern` is ECMA-262, which many
+readers compile with the `u` flag. The generator parses each pattern and
+writes it again in the syntax both accept: groups, named or not, as
+`(?:...)`, `\z` as `$`, flags such as `(?i)` and `(?s)` folded into the classes,
+POSIX classes as ranges, `\pL` as `\p{L}`, and no escape that the `u` flag
+refuses. The package's tests compile every pattern in Node with the `u`
+flag and check that it matches as the Go pattern does.
+
+A pattern that can't be written both ways (a multi-line `^`, or a class
+that would run to hundreds of ranges) is left out, named under `x-rules`,
+and reported.
 
 ### Types
 
@@ -186,7 +247,7 @@ validation `{"message": "...", "errors": {"field": ["..."]}}`.
 | A named type with constants | `enum`, as a component of its own |
 | `db.JSON[T]` | T's schema |
 | `*db.Paginator[T]`, `SimplePaginator`, `CursorPaginator` | The shape their `MarshalJSON` writes (`data`, `current_page`, `next_page_url`, `per_page`, and so on), as a component such as `PostPaginator` |
-| Doc comments | An operation's summary and description; a schema's, property's, and package's (tag's) description. `Deprecated:` marks the operation deprecated |
+| Doc comments | An operation's summary and description; a schema's, property's, and package's (tag's) description. A `Deprecated:` paragraph marks an operation, schema, or property deprecated |
 
 Operations are named after the route's name, or else its handler, and
 tagged by the handler's package.
@@ -217,6 +278,126 @@ the application removed the `TrimStrings` middleware, set
 sent, so a client that pads an email address with spaces is accepted by the
 application and rejected by the document.
 
+## Directives
+
+A directive is a comment in a doc comment that says what the code can't. It
+is written as Go's own directives are, `//openapi:name arguments` with no
+space after the slashes, so `go doc` leaves it out and `gofmt` keeps it at
+the end of the comment.
+
+```go
+// Activity is one entry in an activity feed.
+type Activity struct {
+	SubjectType string `json:"subject_type"`
+	//openapi:type subject_type: task=TaskSubject | project=ProjectSubject | nil
+	Subject any `json:"subject"`
+	//openapi:freeform
+	Changes map[string]any `json:"changes"`
+}
+
+// Export sends the month's orders.
+//
+//openapi:response 200 text/csv "The orders, a row each."
+//openapi:response 402 "The plan doesn't include exports."
+func Export(r *web.Request) *web.Response { return exporter(r) }
+```
+
+Three rules decide what a directive does:
+
+1. **A fact the code proves beats a directive.** A status the handler
+   returns, a typed field, a rule's values: these stay as read.
+2. **A directive beats a gap or an open schema.** It adds a response the
+   walk can't see, or says what an `any` holds.
+3. **For prose, the directive wins.** A summary, description, or tag
+   replaces the doc comment's.
+
+| Directive | On | Effect |
+| --- | --- | --- |
+| `//openapi:summary <text>` | Handler | The operation's summary, in place of the doc comment's first sentence |
+| `//openapi:description <text>` | Handler, type, field | The description, in place of the doc comment's. Repeat it for more lines; an empty one is a paragraph break |
+| `//openapi:tag <name>` | Handler, package | On a handler, its tags, in place of its package's; repeat for several. On a package clause, renames the package's tag, which keeps the package's doc comment as its description |
+| `//openapi:response <status> [<body>] ["<description>"]` | Handler, middleware | A response the walk didn't find, the body of one it found open, or the description of one it found. Repeatable |
+| `//openapi:type <members>` | Field, type | What an open value holds, or the values a string or number takes |
+| `//openapi:freeform` | Field, type | An open value is meant to be open: `{}` for `any`, an object with any properties for a map of `any`. No warning |
+| `//openapi:example <value>` | Field, type | An example, as JSON; for a string, the text itself will do. Repeatable |
+| `//openapi:deprecated [<reason>]` | Handler, type, field | Marks it deprecated, with the reason appended to the description |
+| `//openapi:hide` | Handler, package | Leaves the operation, or every operation of the package, out of the document |
+
+### Response bodies
+
+| Body | Meaning |
+| --- | --- |
+| none | Laravel's error body for a status of 400 or more, and no body below that |
+| `@error` | Laravel's error body, `{"message": "..."}` |
+| `@empty` | No body |
+| `text/csv`, `application/pdf`, ... | That media type: a string for `text/*`, else binary |
+| `Task`, `[]responses.Task`, `map[string]int` | The JSON of that Go type |
+
+A Go type is read as the file reads it, so `responses.Task` needs the file
+to import `responses`. To name a type of a package the file doesn't import,
+without adding an import for a comment's sake, give the import path:
+`"app/support/responses".Task`, or `[]"app/support/responses".Task`.
+
+### Types and values
+
+```
+//openapi:type TaskSubject | CommentSubject | nil       one of these types, or null
+//openapi:type kind: order=Order | refund=Refund        the property kind chooses
+//openapi:type "asc" | "desc"                           one of these values
+```
+
+- **Types** are for a field or type whose JSON can't be read: `any`, an
+  interface, a map of `any`, a type with its own `MarshalJSON`. They are
+  written as `oneOf`. If one type has every property another requires, a
+  value could match both, so the union is written as `anyOf` and reported:
+  name the property that tells them apart.
+- **A property that chooses**, such as `subject_type` for `subject`, is a
+  sibling of the field, so the struct itself states the choice. It becomes
+  `oneOf` a case component for each value (`ActivitySubjectTask`), in which
+  the property is a `const` and the field is that value's type; and a
+  `discriminator` whose `mapping` sends each value to its case. The
+  property's own schema lists the values as its `enum`. `| nil` makes the
+  field nullable in every case.
+- **Values** are for a string or number whose rules are built when the
+  request arrives, such as `rule.In(sorts...)` over a list made in a loop.
+  They are the field's `enum`, or its items' for a slice.
+
+### What is reported
+
+Each of these is a warning, with the directive's file and line, and fails
+`--strict`:
+
+| Mistake | Example |
+| --- | --- |
+| Not a directive | `//openapi:sumary`: "did you mean //openapi:summary?" |
+| A space after the slashes | `// openapi:tag Tasks` is an ordinary comment, and ends up in the description |
+| Detached | A blank line between the directive and its declaration, or a directive inside a function body |
+| In the wrong place | `//openapi:summary` on a type; `//openapi:hide` on a field; a handler's directive on a function that can't be a handler |
+| Malformed | A missing or extra argument, a status that isn't one, a body on a 204, a type that can't be found, text that isn't JSON |
+| Given twice | A second `//openapi:summary`, `type`, `freeform`, `deprecated`, or `hide` |
+| Redundant | `//openapi:response 422` on a handler that validates; `//openapi:freeform` on a `string`; values that the rules already list; a summary equal to the doc comment's |
+| Contradicting the code | `//openapi:response 200 Other` where the handler returns a `Task`; `//openapi:type` on a typed field; values the rules don't allow; an example of the wrong type |
+
+A redundant directive is reported because it will go stale: the code can
+change and the comment won't. Where a directive contradicts the code, the
+code's version is kept.
+
+## Summaries
+
+A summary is the first sentence of a handler's doc comment, or its
+`//openapi:summary`. The generator never writes one of its own: a summary
+made from a handler's name says nothing the path doesn't.
+
+When some operations have none, the command says so on standard error:
+
+```
+12 of 75 operations have no summary: --undocumented lists their handlers
+```
+
+`--undocumented` lists each handler once, with its position and routes.
+`Options.RequireSummaries` makes each a warning, so that `--strict` fails
+until every handler has a summary.
+
 ## Warnings
 
 Whatever can't be read is left out or left loose, and reported with its
@@ -226,6 +407,7 @@ route and position:
 routes/api.go:10: GET /api/ping: the handler is a closure, which the route table can't name: declare it as a function to document its request and responses
 models/models.go:50: GET /api/tickets: map[string]any holds values of any type: its schema is an object with any properties. Use a struct to document them
 handlers/tickets/forms.go:156: PUT /api/tickets/{ticket}/name: the rules of Name are a list built when the request arrives, so they can't be read
+handlers/tasks/tasks.go:43: //openapi:sumary isn't a directive: did you mean //openapi:summary?
 ```
 
 The command prints warnings and still writes the document. With `--strict`
@@ -234,20 +416,31 @@ branch.
 
 ## Not supported
 
-- **Closure handlers.** The route is listed with its path and method only.
+- **Closure handlers and closure middleware.** The route is listed with
+  its path and method only; a closure middleware's errors aren't known.
 - **Rules built at run time**: a `[]validation.Rule` assembled in a loop, a
-  rule held in a variable, a limit that isn't a constant.
+  rule held in a variable, a limit that isn't a constant, and `In` over a
+  list that is built or changed at run time (declare the values with
+  `//openapi:type`).
 - **`any`, `map[string]any`, and types with a custom `MarshalJSON`**: an
-  open schema, with a warning.
+  open schema, with a warning, until `//openapi:type` or
+  `//openapi:freeform` says what they are. A slice of `any` has no
+  directive for its items.
 - **Conditional rules.** `When(...)` is named in `x-rules`; the schema
   doesn't change with the condition.
 - **Statuses that aren't constants**, and responses chosen through an
-  interface or a function value.
-- **Responses written by middleware** other than the two auth middlewares
-  (rate limiting's 429, for example).
+  interface or a function value (declare them with `//openapi:response`).
+- **Conditions that aren't constants.** Both branches of an `if` on a
+  request's value are read; `WithStatus` and `WithHeader` are read wherever
+  they are in the function, reachable or not.
+- **Lists changed through an alias**, such as a slice passed to a function
+  that writes to it: the generator sees only assignments, appends, and
+  addresses taken in the list's own package.
+- **Directives on code that no documented route reaches** are checked for
+  spelling and place, and not for the types they name.
 - **Routes that answer every method** (`route.Any`), which OpenAPI can't
   express.
-- **Response headers, examples, and webhooks.**
+- **Response headers and webhooks.**
 - **The web group's routes.** Only JSON routes are documented by default;
   `Include` can widen that.
 - **More than one application per `Package` value.** Call `openapi.New`
@@ -280,4 +473,6 @@ go test ./internal/generator -update        # rewrite the golden files
 
 `internal/generator/testdata/app` is a fixture application; its document
 and warnings are in `testdata/openapi.golden.json` and
-`testdata/warnings.golden.txt`.
+`testdata/warnings.golden.txt`. `testdata/misuse` is a second one whose
+directives are all wrong, with the warnings in `testdata/misuse.golden.txt`.
+The pattern tests need `node` on the `PATH`, and are skipped without it.
