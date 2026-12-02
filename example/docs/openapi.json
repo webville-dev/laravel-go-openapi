@@ -59,28 +59,30 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Lists the posts in this status instead of the published ones.",
+            "description": "Lists the posts in this status instead of the published ones.\n\nIgnored when it isn't valid.",
             "schema": {
               "type": "string",
               "enum": [
                 "published",
                 "archived"
               ]
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "search",
             "in": "query",
-            "description": "Keeps the posts whose title contains this text.\n\nMust be at most 100 characters, not counting surrounding whitespace.",
+            "description": "Keeps the posts whose title contains this text.\n\nMust be at most 100 characters, not counting surrounding whitespace.\n\nIgnored when it isn't valid.",
             "schema": {
               "type": "string",
               "pattern": "^[\\s\\x85\\xA0]*[\\s\\S]{0,100}[\\s\\x85\\xA0]*$"
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "sort",
             "in": "query",
-            "description": "Orders the list.",
+            "description": "Orders the list.\n\nIgnored when it isn't valid.",
             "schema": {
               "type": "string",
               "enum": [
@@ -89,7 +91,8 @@
                 "title"
               ],
               "default": "newest"
-            }
+            },
+            "x-lenient": true
           },
           {
             "name": "page",
@@ -768,7 +771,7 @@
                 "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,78}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$"
               },
               {
-                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                "pattern": "^[0-9a-z]+(?:-[0-9a-z]+)*$"
               }
             ],
             "x-rules": [

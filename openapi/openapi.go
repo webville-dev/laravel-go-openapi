@@ -94,6 +94,10 @@ type Options struct {
 	// SessionCookie names the session cookie in the security scheme of
 	// routes behind auth.Authenticate, laravel_session unless set.
 	SessionCookie string
+	// RequireSummaries makes each handler without a summary a warning, so
+	// that --strict fails until every handler has a doc comment or a
+	// //openapi:summary. The generator never writes a summary of its own.
+	RequireSummaries bool
 }
 
 // Package is the installed package. Each application needs a Package of
@@ -178,9 +182,36 @@ func (p *Package) Routes() []web.Route {
 // environment, so the same commit gives the same bytes on a laptop and in
 // CI.
 func (p *Package) Generate(dir string) (document []byte, warnings []string, err error) {
+	report, err := p.Report(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return report.Document, report.Warnings, nil
+}
+
+// Report is a generated document with what it leaves out and how much of
+// the API has a summary.
+type Report struct {
+	// Document is the document as JSON.
+	Document []byte
+	// Warnings are the things the document leaves out because they
+	// couldn't be read, and the problems with //openapi: directives.
+	Warnings []string
+	// Operations is how many operations the document has, and Summarized
+	// how many of them have a summary.
+	Operations, Summarized int
+	// Undocumented lists the handlers without a summary, each with its
+	// position and the operations it handles.
+	Undocumented []string
+}
+
+// Report reads the application's source in dir, as [Package.Generate]
+// does, and also reports which handlers have no summary.
+func (p *Package) Report(dir string) (*Report, error) {
 	settings := p.settings.Load()
 	if settings == nil || p.router.Load() == nil {
-		return nil, nil, errors.New("openapi: the package isn't installed in a running application: list openapi.New() in laravel.Options.Packages")
+		return nil, errors.New("openapi: the package isn't installed in a running application: list openapi.New() in laravel.Options.Packages")
 	}
 
 	result, err := generator.Generate(generator.Config{
@@ -192,15 +223,21 @@ func (p *Package) Generate(dir string) (document []byte, warnings []string, err 
 		Include:       settings.Include,
 		ExactLengths:  settings.ExactLengths,
 		SessionCookie: settings.SessionCookie,
+
+		RequireSummaries: settings.RequireSummaries,
 	}, p.Routes())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
+	report := &Report{Operations: result.Coverage.Operations, Summarized: result.Coverage.Summarized}
 	for _, warning := range result.Warnings {
-		warnings = append(warnings, warning.String())
+		report.Warnings = append(report.Warnings, warning.String())
 	}
-	document, err = spec.Marshal(result.Document)
+	for _, handler := range result.Coverage.Undocumented {
+		report.Undocumented = append(report.Undocumented, handler.String())
+	}
+	report.Document, err = spec.Marshal(result.Document)
 
-	return document, warnings, err
+	return report, err
 }

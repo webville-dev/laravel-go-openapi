@@ -94,3 +94,28 @@ func TestStrictFailsOnWhatTheGeneratorCannotRead(t *testing.T) {
 		t.Errorf("the failed command still printed a document:\n%s", strict.Stdout)
 	}
 }
+
+// The command counts the operations without a summary on standard error,
+// and --undocumented lists their handlers. Nothing is a warning unless the
+// application asks with RequireSummaries.
+func TestTheCommandCountsMissingSummaries(t *testing.T) {
+	tests.New(t).Command("openapi:generate --stdout --strict").AssertSuccessful().AssertErrorOutputMissing("have no summary")
+
+	withClosure := laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		api := options.Routes.API
+		options.Routes.API = func(route *routing.Router, cfg *config.Config) {
+			api(route, cfg)
+			route.Get("/ping", func(*web.Request) *web.Response { return web.JSON("pong") })
+		}
+	})
+	client := tests.New(t, withClosure)
+
+	counted := client.Command("openapi:generate --stdout").AssertSuccessful().
+		AssertErrorOutputContains("operations have no summary: --undocumented lists their handlers")
+	if strings.Contains(counted.Stdout, "have no summary") {
+		t.Errorf("the count is in the document's output")
+	}
+	client.Command("openapi:generate --stdout --undocumented").AssertSuccessful().
+		AssertErrorOutputContains("1 of ").
+		AssertErrorOutputContains("(GET /api/ping)")
+}

@@ -23,6 +23,8 @@ type generate struct {
 	stdout bool
 	check  bool
 	strict bool
+
+	undocumented bool
 }
 
 func (*generate) Name() string { return "openapi:generate" }
@@ -36,6 +38,7 @@ func (cmd *generate) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&cmd.stdout, "stdout", false, "Print the document instead of writing it")
 	flags.BoolVar(&cmd.check, "check", false, "Write nothing, and fail if the document on disk is out of date")
 	flags.BoolVar(&cmd.strict, "strict", false, "Fail if any part of the API couldn't be read from the source")
+	flags.BoolVar(&cmd.undocumented, "undocumented", false, "List the handlers that have no summary")
 }
 
 func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
@@ -48,12 +51,27 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 		return errors.New("openapi: the package isn't installed: list openapi.New() in laravel.Options.Packages")
 	}
 
-	document, warnings, err := cmd.pkg.Generate(root)
+	report, err := cmd.pkg.Report(root)
 	if err != nil {
 		return err
 	}
+	document, warnings := report.Document, report.Warnings
 	for _, warning := range warnings {
 		c.Warn(warning)
+	}
+	// The count goes to standard error, so that --stdout prints the
+	// document alone.
+	if missing := report.Operations - report.Summarized; missing > 0 {
+		hint := ": --undocumented lists their handlers"
+		if cmd.undocumented {
+			hint = ":"
+		}
+		fmt.Fprintf(c.Stderr(), "%d of %d operations have no summary%s\n", missing, report.Operations, hint)
+		if cmd.undocumented {
+			for _, handler := range report.Undocumented {
+				fmt.Fprintf(c.Stderr(), "  %s\n", handler)
+			}
+		}
 	}
 	if cmd.strict && len(warnings) > 0 {
 		parts := "parts"
