@@ -343,6 +343,36 @@ func TestASignedLinkHasItsQueryParameters(t *testing.T) {
 	doc.wantWarnings()
 }
 
+func TestFilesAndStreamsAreDocumented(t *testing.T) {
+	cases := []struct {
+		handler, status, media string
+		schema                 any
+		statuses               []string
+	}{
+		{"Stored", "200", "*/*", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
+		{"Inline", "203", "application/pdf", map[string]string{"type": "string", "format": "binary"}, []string{"203", "404"}},
+		{"Export", "200", "text/csv", map[string]string{"type": "string", "format": "binary"}, []string{"200"}},
+		{"Invoice", "200", "application/pdf", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
+		{"All", "200", "application/json", map[string]any{"type": "array", "items": map[string]string{"$ref": "#/components/schemas/File"}}, []string{"200"}},
+		{"Log", "200", "text/plain", map[string]string{"type": "string"}, []string{"200"}},
+		{"Events", "200", "text/event-stream", map[string]string{"type": "string"}, []string{"200"}},
+		{"Either", "200", "*/*", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
+	}
+
+	var routes []web.Route
+	for _, tc := range cases {
+		routes = append(routes, get("/api/files/"+tc.handler, "fixture/handlers/files."+tc.handler))
+	}
+	doc := documentOf(t, generator.Config{}, routes...)
+	for _, tc := range cases {
+		equal(t, tc.handler+"'s statuses", doc.statuses("/api/files/"+tc.handler, "get"), tc.statuses)
+		equal(t, tc.handler+"'s schema", doc.at("paths", "/api/files/"+tc.handler, "get", "responses", tc.status, "content", tc.media, "schema"), tc.schema)
+	}
+	// A handler that answers JSON or a file documents both.
+	equal(t, "Either's JSON", doc.at("paths", "/api/files/Either", "get", "responses", "200", "content", "application/json", "schema", "$ref"), "#/components/schemas/File")
+	doc.wantWarnings()
+}
+
 // fixes are the routes of the fixture application that the tests in this
 // file document, beside the routes of the golden document.
 var fixes = []web.Route{

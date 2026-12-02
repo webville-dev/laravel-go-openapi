@@ -654,7 +654,7 @@
           "200": {
             "description": "OK",
             "content": {
-              "application/octet-stream": {
+              "application/pdf": {
                 "schema": {
                   "type": "string",
                   "format": "binary"

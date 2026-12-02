@@ -2,6 +2,10 @@
 package files
 
 import (
+	"io"
+	"iter"
+
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -60,4 +64,52 @@ func Download(r *web.Request) *web.Response {
 // Readme describes the documents in plain text.
 func Readme(*web.Request) *web.Response {
 	return web.Text("Documents are kept for a year.")
+}
+
+// Stored sends an attachment from the disk, as whatever it was stored as.
+func Stored(r *web.Request) *web.Response {
+	return web.DiskDownload(storage.From(r), r.PathValue("path"), "")
+}
+
+// Inline shows a stored report in the browser.
+func Inline(r *web.Request) *web.Response {
+	return web.DiskFile(storage.From(r), "reports/monthly.pdf").WithStatus(203)
+}
+
+// Export streams the files as a spreadsheet.
+func Export(r *web.Request) *web.Response {
+	return web.StreamDownload("files.csv", func(w io.Writer) error { return nil })
+}
+
+// Invoice sends a file whose type the handler names.
+func Invoice(r *web.Request) *web.Response {
+	res := web.Download("storage/invoice.bin", "").WithHeader("Content-Type", "application/pdf; charset=binary")
+
+	return res
+}
+
+// All streams every file as one JSON array.
+func All(r *web.Request) *web.Response {
+	var files iter.Seq2[File, error]
+
+	return web.StreamJSON(files)
+}
+
+// Log streams text as it is written.
+func Log(r *web.Request) *web.Response {
+	return web.Stream(func(w io.Writer) error { return nil })
+}
+
+// Events streams server-sent events.
+func Events(r *web.Request) *web.Response {
+	return web.StreamEvents(func(send func(web.Event) error) error { return nil })
+}
+
+// Either answers JSON for a file's details, or the file itself.
+func Either(r *web.Request) *web.Response {
+	if r.WantsJSON() {
+		return web.JSON(File{})
+	}
+
+	return web.DiskFile(storage.From(r), r.PathValue("path"))
 }

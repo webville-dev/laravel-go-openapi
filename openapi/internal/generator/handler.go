@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,9 @@ type frame struct {
 	// statuses are the statuses that WithStatus gives responses, by the
 	// call that builds the response.
 	statuses map[*ast.CallExpr]int
+	// media are the content types that WithHeader gives responses, by the
+	// call that builds the response.
+	media map[*ast.CallExpr]string
 	// status replaces the success status of every response the function
 	// builds, when the caller chained WithStatus onto the call.
 	status int
@@ -127,6 +131,7 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		typeArgs: map[*types.TypeParam]types.Type{},
 		assigned: map[types.Object]ast.Expr{},
 		statuses: map[*ast.CallExpr]int{},
+		media:    map[*ast.CallExpr]string{},
 		status:   status,
 		mutated:  map[types.Object]bool{},
 		fn:       decl.decl.Type,
@@ -229,10 +234,24 @@ func (f *frame) collect() {
 
 	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
+		if !ok {
 			return true
 		}
-		if fn := callee(f.info(), call); fn == nil || funcKey(fn) != webPkg+".Response.WithStatus" {
+		fn := callee(f.info(), call)
+		if fn == nil {
+			return true
+		}
+		if funcKey(fn) == webPkg+".Response.WithHeader" && len(call.Args) == 2 {
+			name, _ := constString(f.info(), call.Args[0])
+			value, ok := constString(f.info(), call.Args[1])
+			if base := f.responseSource(call.Fun.(*ast.SelectorExpr).X); ok && base != nil && strings.EqualFold(name, "Content-Type") {
+				value, _, _ = strings.Cut(value, ";")
+				if _, set := f.media[base]; !set {
+					f.media[base] = strings.TrimSpace(value)
+				}
+			}
+		}
+		if funcKey(fn) != webPkg+".Response.WithStatus" || len(call.Args) != 1 {
 			return true
 		}
 		status, ok := constInt(f.info(), call.Args[0])
@@ -498,8 +517,22 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 		b.respond(f, call, http.StatusOK, "text/html", nil)
 	case webPkg + ".Redirect", webPkg + ".RedirectRoute", webPkg + ".Back":
 		b.respond(f, call, http.StatusFound, "", nil)
-	case webPkg + ".File", webPkg + ".Download", webPkg + ".Attachment", webPkg + ".StreamDownload":
-		b.respond(f, call, http.StatusOK, "application/octet-stream", nil)
+	case webPkg + ".File":
+		b.file(f, call, arg(0), true)
+	case webPkg + ".Download":
+		b.file(f, call, cmp.Or(f.named(arg(1)), arg(0)), true)
+	case webPkg + ".DiskFile":
+		b.file(f, call, arg(1), true)
+	case webPkg + ".DiskDownload":
+		b.file(f, call, cmp.Or(f.named(arg(2)), arg(1)), true)
+	case webPkg + ".Attachment", webPkg + ".StreamDownload":
+		b.file(f, call, arg(0), false)
+	case webPkg + ".Stream":
+		b.respond(f, call, http.StatusOK, cmp.Or(f.media[call], "text/plain"), nil)
+	case webPkg + ".Events", webPkg + ".StreamEvents":
+		b.respond(f, call, http.StatusOK, "text/event-stream", nil)
+	case webPkg + ".StreamJSON":
+		b.streamJSON(f, call)
 
 	case webPkg + ".Abort", webPkg + ".Abortf", webPkg + ".Errorf":
 		status, ok := f.constInt(arg(0))
@@ -819,10 +852,7 @@ func columnOf(field field) string {
 
 // respond documents a response that the handler builds.
 func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string, value ast.Expr) {
-	if override := cmp.Or(f.statuses[call], f.status); override != 0 {
-		status = override
-	}
-	if b.errorsOnly && status < 400 {
+	if b.errorsOnly && cmp.Or(f.statuses[call], f.status, status) < 400 {
 		return
 	}
 
@@ -830,10 +860,21 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 	switch {
 	case value != nil:
 		schema = b.g.valueSchema(f, value)
-	case media == "text/plain" || media == "text/html":
+	case strings.HasPrefix(media, "text/"):
 		schema = &spec.Schema{Type: "string"}
 	case media != "":
 		schema = &spec.Schema{Type: "string", Format: "binary"}
+	}
+	b.respondWith(f, call, status, media, schema)
+}
+
+// respondWith documents a response of a known schema.
+func (b *builder) respondWith(f *frame, call *ast.CallExpr, status int, media string, schema *spec.Schema) {
+	if override := cmp.Or(f.statuses[call], f.status); override != 0 {
+		status = override
+	}
+	if b.errorsOnly && status < 400 {
+		return
 	}
 	if status == http.StatusNoContent || status == http.StatusNotModified {
 		media, schema = "", nil
@@ -850,6 +891,58 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 		}
 	}
 	out.content[media] = append(out.content[media], schema)
+}
+
+// fileTypes are the content types of the files a handler is likely to
+// name. Go's mime package would know more, and what it knows depends on
+// the machine the generator runs on.
+var fileTypes = map[string]string{
+	".csv": "text/csv", ".txt": "text/plain", ".html": "text/html", ".xml": "application/xml",
+	".json": "application/json", ".pdf": "application/pdf", ".zip": "application/zip",
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".svg": "image/svg+xml", ".webp": "image/webp", ".ics": "text/calendar",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+// named returns expr unless it is the empty string, which Download reads
+// as "use the path's name".
+func (f *frame) named(expr ast.Expr) ast.Expr {
+	if expr == nil {
+		return nil
+	}
+	if name, ok := constString(f.info(), expr); ok && name == "" {
+		return nil
+	}
+
+	return expr
+}
+
+// file documents a response that sends a file's bytes. Its content type is
+// the one the handler sets, or the type of a constant file name, or else
+// any type: a stored file is sent as whatever it is. missing marks a file
+// that is read when the response is sent, and answers 404 when it is gone.
+func (b *builder) file(f *frame, call *ast.CallExpr, name ast.Expr, missing bool) {
+	media := f.media[call]
+	if media == "" && name != nil {
+		if value, ok := constString(f.info(), name); ok {
+			media = fileTypes[strings.ToLower(path.Ext(value))]
+		}
+	}
+	b.respondWith(f, call, http.StatusOK, cmp.Or(media, "*/*"), &spec.Schema{Type: "string", Format: "binary"})
+	if missing {
+		b.implied(http.StatusNotFound)
+	}
+}
+
+// streamJSON documents web.StreamJSON, which writes its items as an array.
+func (b *builder) streamJSON(f *frame, call *ast.CallExpr) {
+	items := &spec.Schema{}
+	if id := calleeIdent(call); id != nil {
+		if instance, ok := f.info().Instances[id]; ok && instance.TypeArgs.Len() == 1 {
+			items = b.g.schema(f.resolve(instance.TypeArgs.At(0)), response, call.Pos())
+		}
+	}
+	b.respondWith(f, call, http.StatusOK, "application/json", &spec.Schema{Type: "array", Items: items})
 }
 
 // fail documents an error that the handler answers with itself.
