@@ -1,0 +1,365 @@
+package generator
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/example/laravel-openapi/internal/spec"
+)
+
+// What Laravel's own functions and middleware answer with can't be read
+// from the application's source, so it is written down here. The tables
+// were read from go.laravel.com v0.1.0.
+
+const (
+	dbPkg         = "go.laravel.com/db"
+	middlewarePkg = "go.laravel.com/middleware"
+
+	notFound = http.StatusNotFound
+)
+
+const (
+	reasonUnverified = "The user's email address isn't verified."
+	reasonSignature  = "The link's signature is invalid or the link has expired."
+	reasonVerifyLink = "The verification link is invalid, has expired, or was sent to another user."
+)
+
+// missing are the calls whose error is a *db.NotFoundError when no row
+// matches, which web.Fail answers with a 404.
+var missing = []string{
+	modelPkg + ".Builder.First",
+	modelPkg + ".Builder.Sole",
+	modelPkg + ".Builder.Find",
+	modelPkg + ".Find",
+	modelPkg + ".FindMorph",
+	dbPkg + ".Query.First",
+	dbPkg + ".Query.FirstInto",
+	dbPkg + ".Query.Sole",
+	dbPkg + ".Query.Find",
+}
+
+// A middlewareEffect is what one of Laravel's middleware does to every
+// route behind it.
+type middlewareEffect struct {
+	// causes are the errors it answers with.
+	causes causes
+	// scheme is the security scheme it asks for: "bearer" or "session".
+	scheme string
+	// signed marks a middleware that checks a signed URL.
+	signed bool
+}
+
+// middlewares are Laravel's middleware, by the name the route table gives
+// them without their type arguments.
+var middlewares = map[string]middlewareEffect{
+	authPkg + ".via":                  {causes: causes{{status: http.StatusUnauthorized}}, scheme: "bearer"},
+	authPkg + ".Authenticate":         {causes: causes{{status: http.StatusUnauthorized}}, scheme: "session"},
+	authPkg + ".RequireVerifiedEmail": {causes: causes{{status: http.StatusUnauthorized}, {http.StatusForbidden, reasonUnverified}}},
+	middlewarePkg + ".ValidateSignature": {
+		causes: causes{{http.StatusForbidden, reasonSignature}},
+		signed: true,
+	},
+	middlewarePkg + ".Throttle": {causes: causes{{status: http.StatusTooManyRequests}}},
+}
+
+// middlewareName returns a middleware's name without its type arguments,
+// so "go.laravel.com/auth.via[app/models.User]" is "go.laravel.com/auth.via".
+func middlewareName(name string) string {
+	if bracket := strings.Index(name, "["); bracket >= 0 {
+		name = name[:bracket]
+	}
+
+	return strings.TrimSuffix(name, "-fm")
+}
+
+// middleware documents what the route's middleware does before the handler
+// runs: Laravel's from the table, and the application's own from its
+// source, as a handler's is read.
+func (b *builder) middleware() {
+	for _, name := range b.route.Middleware {
+		bare := middlewareName(name)
+		if effect, ok := middlewares[bare]; ok {
+			for _, one := range effect.causes {
+				b.implied(one.status, one.reason)
+			}
+			b.signed = b.signed || effect.signed
+			b.secure(effect.scheme)
+
+			continue
+		}
+		if strings.HasPrefix(bare, "go.laravel.com") {
+			continue
+		}
+
+		fn, why := b.g.middlewareFunc(bare)
+		decl, ok := b.g.funcs[fn]
+		if fn == nil || !ok {
+			b.g.warn(token.NoPos, fmt.Sprintf("the middleware %s couldn't be read (%s), so the errors it answers with aren't documented: declare it as a type or a function", name, why))
+			continue
+		}
+
+		// Only the errors are the middleware's to document: it passes
+		// every other request on to the handler.
+		b.errorsOnly = true
+		b.walk(decl, nil, nil, 0)
+		b.errorsOnly = false
+	}
+}
+
+// middlewareFunc finds the function that runs a middleware of the
+// application's: the Handle method of a type, or a function.
+func (g *generator) middlewareFunc(name string) (fn *types.Func, why string) {
+	path, symbol := splitHandler(name)
+	if closure.MatchString(symbol) || strings.Contains(symbol, ".func") {
+		return nil, "it is a closure, which the route table can't name"
+	}
+	pkg := g.pkgs[path]
+	if pkg == nil {
+		return nil, "its package's source couldn't be read"
+	}
+
+	receiver, method, isMethod := strings.Cut(strings.NewReplacer("(", "", ")", "", "*", "").Replace(symbol), ".")
+	switch obj := pkg.Types.Scope().Lookup(receiver).(type) {
+	case *types.Func:
+		if !isMethod {
+			return obj.Origin(), ""
+		}
+	case *types.TypeName:
+		if !isMethod {
+			method = "Handle"
+		}
+		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(obj.Type()), true, pkg.Types, method)
+		if fn, ok := found.(*types.Func); ok {
+			return fn.Origin(), ""
+		}
+	}
+
+	return nil, "it wasn't found in its package"
+}
+
+// secure documents the authentication that a middleware asks for.
+func (b *builder) secure(scheme string) {
+	switch scheme {
+	case "bearer":
+		b.g.security.Set("bearerAuth", &spec.SecurityScheme{
+			Type:        "http",
+			Scheme:      "bearer",
+			Description: "Send the API token in the Authorization header: `Authorization: Bearer <token>`.",
+		})
+		b.op.Security = []map[string][]string{{"bearerAuth": {}}}
+	case "session":
+		if b.op.Security != nil {
+			// A token guard on the same route is the one a client uses.
+			return
+		}
+		b.g.security.Set("sessionAuth", &spec.SecurityScheme{
+			Type:        "apiKey",
+			In:          "cookie",
+			Name:        cmpOr(b.g.cfg.SessionCookie, "laravel_session"),
+			Description: "The session cookie that logging in sets.",
+		})
+		b.op.Security = []map[string][]string{{"sessionAuth": {}}}
+	}
+}
+
+func cmpOr(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+
+	return fallback
+}
+
+// signedParameters documents the query parameters of a signed URL, which
+// Laravel reads itself: auth.VerifyEmail and the ValidateSignature
+// middleware check them. A link that never expires has no expires.
+func (b *builder) signedParameters() {
+	has := func(name string) bool {
+		return slices.ContainsFunc(b.op.Parameters, func(p *spec.Parameter) bool { return p.In == "query" && p.Name == name })
+	}
+	const follow = " It is part of the signed link: follow the link as it was sent."
+
+	if !has("expires") {
+		b.op.Parameters = append(b.op.Parameters, &spec.Parameter{
+			Name:        "expires",
+			In:          "query",
+			Description: "When the link stops working, as a Unix time in seconds." + follow,
+			Schema:      &spec.Schema{Type: "integer", Format: "int64"},
+		})
+	}
+	if !has("signature") {
+		b.op.Parameters = append(b.op.Parameters, &spec.Parameter{
+			Name:        "signature",
+			In:          "query",
+			Required:    true,
+			Description: "The link's signature." + follow,
+			Schema:      &spec.Schema{Type: "string", Pattern: "^[0-9A-Fa-f]{64}$"},
+		})
+	}
+}
+
+// effect documents what a call of one of Laravel's functions says about
+// the operation, and returns what each of its results may answer with as
+// an error. known is false for a function the tables don't have.
+func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key string) (results []causes, known bool) {
+	arg := func(i int) ast.Expr {
+		if i < len(call.Args) {
+			return call.Args[i]
+		}
+
+		return nil
+	}
+	// last gives the error, which is a function's last result, its causes.
+	last := func(held causes) []causes {
+		results := make([]causes, fn.Signature().Results().Len())
+		if len(results) > 0 {
+			results[len(results)-1] = held
+		}
+
+		return results
+	}
+
+	switch {
+	case slices.Contains(missing, key):
+		return last(causes{{status: notFound}}), true
+
+	case key == authPkg+".VerifyEmail":
+		b.signed = true
+
+		return last(causes{{status: http.StatusUnauthorized}, {http.StatusForbidden, reasonVerifyLink}}), true
+
+	case key == authPkg+".Authorize":
+		b.implied(http.StatusForbidden)
+		// The policy's own error is the one Authorize returns.
+		return last(f.causesOf(arg(1))), true
+
+	case key == authPkg+".Found":
+		// A missing user is nil, nil.
+		return last(f.causesOf(arg(1)).without(notFound)), true
+
+	case key == authPkg+".DenyAsNotFound":
+		b.fail(notFound)
+
+		return nil, true
+
+	case key == authPkg+".DenyWithStatus":
+		if status, ok := f.constInt(arg(0)); ok {
+			b.fail(int(status))
+		} else {
+			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
+		}
+
+		return nil, true
+
+	case key == dbPkg+".Transaction":
+		// The transaction returns the error its callback returns.
+		if lit, ok := ast.Unparen(arg(1)).(*ast.FuncLit); ok {
+			if returned := f.lits[lit]; len(returned) > 0 {
+				return last(returned[len(returned)-1]), true
+			}
+		}
+
+		return nil, true
+
+	case key == "fmt.Errorf" || key == "errors.Join":
+		// An error that wraps another answers as the one it wraps does.
+		var held causes
+		for _, one := range call.Args {
+			if isError(f.info().TypeOf(one)) {
+				held = held.with(f.causesOf(one)...)
+			}
+		}
+
+		return last(held), true
+
+	case key == dbPkg+".IsNotFound" || key == "errors.Is" || key == "errors.As" || key == "errors.AsType":
+		// A test for the missing row that isn't an if's condition handles
+		// the miss somehow, so the error no longer implies a 404.
+		if obj := f.missingTest(call); obj != nil && !f.refined[call] {
+			f.errs.apply([]fact{{obj, false}})
+		}
+
+		return nil, true
+	}
+
+	return nil, false
+}
+
+// missingTest returns the error variable that call tests for being the
+// error of a missing row: db.IsNotFound(err), errors.Is(err,
+// sql.ErrNoRows), or errors.As and errors.AsType for *db.NotFoundError.
+func (f *frame) missingTest(call *ast.CallExpr) types.Object {
+	fn := callee(f.info(), call)
+	if fn == nil || len(call.Args) == 0 {
+		return nil
+	}
+	id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	obj := f.info().ObjectOf(id)
+
+	switch funcKey(fn) {
+	case dbPkg + ".IsNotFound":
+		return obj
+	case "errors.Is":
+		if len(call.Args) == 2 {
+			if target := identOf(ast.Unparen(call.Args[1])); target != nil {
+				if v, ok := f.info().ObjectOf(target).(*types.Var); ok && v.Pkg() != nil && v.Pkg().Path() == "database/sql" && v.Name() == "ErrNoRows" {
+					return obj
+				}
+			}
+		}
+	case "errors.As":
+		if len(call.Args) == 2 {
+			if ptr, ok := f.info().TypeOf(call.Args[1]).(*types.Pointer); ok && isNamed(ptr.Elem(), dbPkg, "NotFoundError") {
+				return obj
+			}
+		}
+	case "errors.AsType":
+		if instance, ok := f.info().Instances[calleeIdent(call)]; ok && instance.TypeArgs.Len() == 1 && isNamed(instance.TypeArgs.At(0), dbPkg, "NotFoundError") {
+			return obj
+		}
+	}
+
+	return nil
+}
+
+// composite documents an error built as a literal: &web.Error{Status: 409}.
+func (b *builder) composite(f *frame, lit *ast.CompositeLit) {
+	if !isNamed(f.info().TypeOf(lit), webPkg, "Error") {
+		return
+	}
+	for _, element := range lit.Elts {
+		pair, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if name, ok := pair.Key.(*ast.Ident); ok && name.Name == "Status" {
+			if status, ok := f.constInt(pair.Value); ok {
+				b.fail(int(status))
+			} else {
+				b.g.warn(pair.Value.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
+			}
+		}
+	}
+}
+
+// constInt returns the integer that expr is where the walk is, through a
+// helper's parameters.
+func (f *frame) constInt(expr ast.Expr) (int64, bool) {
+	if expr == nil {
+		return 0, false
+	}
+	value := f.constant(expr)
+	if value == nil {
+		return 0, false
+	}
+
+	return constInt64(value)
+}

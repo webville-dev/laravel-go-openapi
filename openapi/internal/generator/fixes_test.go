@@ -207,8 +207,145 @@ process.exit(failed ? 1 : 0)`
 	t.Log(fmt.Sprintf("%d patterns compile", len(patterns)))
 }
 
+// A helper is read with what its caller passed it: a constant argument
+// chooses the branch, and a return ends the helper.
+func TestAHelperAnswersAsItsArgumentsSay(t *testing.T) {
+	cases := []struct {
+		handler string
+		want    []string
+	}{
+		{"Store", []string{"201"}},
+		{"Show", []string{"200"}},
+		{"Create", []string{"201"}},
+		{"Upsert", []string{"200", "201"}},
+		{"StoreEither", []string{"201"}},
+		{"ShowEither", []string{"200"}},
+		{"Forward", []string{"201"}},
+		{"Flipped", []string{"200", "201"}},
+		{"Queued", []string{"202"}},
+		{"Ready", []string{"200"}},
+		{"Unknown", []string{"302"}},
+		{"None", []string{"204"}},
+		{"Mode", []string{"200", "202", "204", "302", "410"}},
+		{"Local", []string{"200"}},
+	}
+
+	var routes []web.Route
+	for _, tc := range cases {
+		routes = append(routes, post("/api/flow/"+tc.handler, "fixture/handlers/flow."+tc.handler))
+	}
+	doc := documentOf(t, generator.Config{}, routes...)
+	for _, tc := range cases {
+		equal(t, tc.handler+"'s statuses", doc.statuses("/api/flow/"+tc.handler, "post"), tc.want)
+	}
+	doc.wantWarnings()
+}
+
+// The error of a missing row answers 404 where it reaches web.Fail, and
+// not where the handler deals with the miss.
+func TestAMissingRowIsA404WhereItFailsTheRequest(t *testing.T) {
+	cases := []struct {
+		handler string
+		want    []string
+	}{
+		{"Fails", []string{"200", "404"}},
+		{"Handled", []string{"200"}},
+		{"HandledInside", []string{"200"}},
+		{"Switched", []string{"200", "204"}},
+		{"OnlyMissing", []string{"200", "404"}},
+		{"Discarded", []string{"200"}},
+		{"Replaced", []string{"200"}},
+		{"Transacted", []string{"204", "404", "409"}},
+		{"Nested", []string{"200", "404"}},
+		{"Uninvoked", []string{"204"}},
+		{"Found", []string{"200"}},
+		{"Hidden", []string{"204", "403", "404", "410"}},
+		{"Owned", []string{"204", "403", "404"}},
+		{"Literal", []string{"204", "402"}},
+	}
+
+	var routes []web.Route
+	for _, tc := range cases {
+		routes = append(routes, get("/api/lookups/"+tc.handler, "fixture/handlers/lookups."+tc.handler))
+	}
+	doc := documentOf(t, generator.Config{}, routes...)
+	for _, tc := range cases {
+		equal(t, tc.handler+"'s statuses", doc.statuses("/api/lookups/"+tc.handler, "get"), tc.want)
+	}
+	equal(t, "the 404's body", doc.at("paths", "/api/lookups/Fails", "get", "responses", "404", "content", "application/json", "schema", "$ref"), "#/components/schemas/Error")
+	doc.wantWarnings()
+}
+
+func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
+	const show = "fixture/handlers/flow.Show"
+	doc := documentOf(t, generator.Config{},
+		get("/api/open", show),
+		get("/api/staff", show, "fixture/middleware.RequireStaff"),
+		get("/api/tenant", show, "fixture/middleware.(*Tenant)", "fixture/middleware.Maintenance"),
+		get("/api/limited", show, "fixture/middleware.Limit.func1"),
+		get("/api/elsewhere", show, "example.com/other/middleware.Guard"),
+		get("/api/verified", show, "go.laravel.com/auth.via[fixture/models.User]", "go.laravel.com/auth.RequireVerifiedEmail"),
+		get("/api/throttled", show, "go.laravel.com/middleware.Throttle", "go.laravel.com.unparsedBody"),
+		get("/api/session", show, "go.laravel.com/auth.Authenticate"),
+	)
+
+	equal(t, "an open route's statuses", doc.statuses("/api/open", "get"), []string{"200"})
+	equal(t, "a staff route's statuses", doc.statuses("/api/staff", "get"), []string{"200", "403"})
+	// What a middleware reads and passes on stays out of the operation.
+	equal(t, "a staff route's parameters", doc.at("paths", "/api/staff", "get", "parameters"), nil)
+	equal(t, "a tenant route's statuses", doc.statuses("/api/tenant", "get"), []string{"200", "404", "503"})
+	equal(t, "an unreadable middleware's route's statuses", doc.statuses("/api/limited", "get"), []string{"200"})
+
+	equal(t, "a verified route's statuses", doc.statuses("/api/verified", "get"), []string{"200", "401", "403"})
+	equal(t, "a verified route's 403", doc.at("paths", "/api/verified", "get", "responses", "403", "description"), "The user's email address isn't verified.")
+	equal(t, "a verified route's security", doc.at("paths", "/api/verified", "get", "security"), []map[string][]string{{"bearerAuth": {}}})
+	equal(t, "a throttled route's statuses", doc.statuses("/api/throttled", "get"), []string{"200", "429"})
+	equal(t, "a session route's security", doc.at("paths", "/api/session", "get", "security"), []map[string][]string{{"sessionAuth": {}}})
+
+	doc.wantWarnings(
+		"GET /api/limited: the middleware fixture/middleware.Limit.func1 couldn't be read (it is a closure, which the route table can't name), so the errors it answers with aren't documented",
+		"GET /api/elsewhere: the middleware example.com/other/middleware.Guard couldn't be read (its package's source couldn't be read)",
+	)
+}
+
+func TestASignedLinkHasItsQueryParameters(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		get("/api/verify/{id}/{hash}", "fixture/handlers/links.Verify", "go.laravel.com/auth.via[fixture/models.User]"),
+		post("/api/verify", "fixture/handlers/links.Resend"),
+		get("/api/unsubscribe", "fixture/handlers/links.Unsubscribe", "go.laravel.com/middleware.ValidateSignature"),
+	)
+
+	equal(t, "the verify route's statuses", doc.statuses("/api/verify/{id}/{hash}", "get"), []string{"200", "401", "403"})
+	equal(t, "the verify route's 403", doc.at("paths", "/api/verify/{id}/{hash}", "get", "responses", "403", "description"),
+		"The verification link is invalid, has expired, or was sent to another user.")
+	equal(t, "signature", doc.parameter("/api/verify/{id}/{hash}", "get", "signature"), map[string]any{
+		"name": "signature", "in": "query", "required": true,
+		"description": "The link's signature. It is part of the signed link: follow the link as it was sent.",
+		"schema":      map[string]any{"type": "string", "pattern": "^[0-9A-Fa-f]{64}$"},
+	})
+	equal(t, "expires", doc.parameter("/api/verify/{id}/{hash}", "get", "expires"), map[string]any{
+		"name": "expires", "in": "query",
+		"description": "When the link stops working, as a Unix time in seconds. It is part of the signed link: follow the link as it was sent.",
+		"schema":      map[string]any{"type": "integer", "format": "int64"},
+	})
+
+	equal(t, "the resend route's parameters", doc.at("paths", "/api/verify", "post", "parameters"), nil)
+
+	// A query struct's own expires is the one documented, once.
+	parameters := doc.at("paths", "/api/unsubscribe", "get", "parameters").([]any)
+	var names []string
+	for _, p := range parameters {
+		names = append(names, p.(map[string]any)["name"].(string))
+	}
+	equal(t, "the unsubscribe route's parameters", names, []string{"expires", "signature"})
+	equal(t, "the unsubscribe route's expires", doc.parameter("/api/unsubscribe", "get", "expires")["description"], "When the caller stops waiting.")
+	equal(t, "the unsubscribe route's statuses", doc.statuses("/api/unsubscribe", "get"), []string{"204", "403"})
+	doc.wantWarnings()
+}
+
 // fixes are the routes of the fixture application that the tests in this
 // file document, beside the routes of the golden document.
 var fixes = []web.Route{
 	post("/api/teams", "fixture/handlers/patterns.Store"),
+	get("/api/verify/{id}/{hash}", "fixture/handlers/links.Verify"),
 }

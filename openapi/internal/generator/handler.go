@@ -46,11 +46,17 @@ type builder struct {
 	page *paging
 	// following are the functions being walked, so recursion ends.
 	following []*types.Func
+	// errorsOnly is set while a middleware is walked: the request it reads
+	// and the responses it passes on are the handler's to document.
+	errorsOnly bool
+	// signed marks an operation that a signed URL reaches.
+	signed bool
 }
 
 // outcome is the responses of one status.
 type outcome struct {
-	description string
+	// reasons say why the status is answered, one sentence for each cause.
+	reasons []string
 	// content holds each distinct body by media type.
 	content map[string][]*spec.Schema
 	// implied marks an error that the framework answers with, which an
@@ -79,6 +85,23 @@ type frame struct {
 	// status replaces the success status of every response the function
 	// builds, when the caller chained WithStatus onto the call.
 	status int
+
+	// mutated are the variables that are assigned after they are declared,
+	// or whose address is taken: what a caller passed for one says nothing
+	// of its value later.
+	mutated map[types.Object]bool
+	// fn is the function or literal whose statements are being walked.
+	fn *ast.FuncType
+	// errs is what each error variable may answer with, where the walk is.
+	errs state
+	// returns is what each result may answer with as an error.
+	returns []causes
+	// results and lits are what the calls and function literals walked so
+	// far return.
+	results map[*ast.CallExpr][]causes
+	lits    map[*ast.FuncLit][]causes
+	// refined are the tests for a missing row that are an if's condition.
+	refined map[*ast.CallExpr]bool
 }
 
 type argument struct {
@@ -90,10 +113,10 @@ func (f *frame) info() *types.Info { return f.decl.pkg.TypesInfo }
 
 // walk reads the body of a function for what it does with the request and
 // which responses it builds, following the application's own functions.
-func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status int) {
+func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status int) []causes {
 	fn, _ := decl.pkg.TypesInfo.Defs[decl.decl.Name].(*types.Func)
 	if fn == nil || slices.Contains(b.following, fn) || len(b.following) >= maxDepth {
-		return
+		return nil
 	}
 	b.following = append(b.following, fn)
 	defer func() { b.following = b.following[:len(b.following)-1] }()
@@ -105,19 +128,21 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		assigned: map[types.Object]ast.Expr{},
 		statuses: map[*ast.CallExpr]int{},
 		status:   status,
+		mutated:  map[types.Object]bool{},
+		fn:       decl.decl.Type,
+		errs:     state{},
+		results:  map[*ast.CallExpr][]causes{},
+		lits:     map[*ast.FuncLit][]causes{},
+		refined:  map[*ast.CallExpr]bool{},
 	}
 	if call != nil {
 		b.bind(f, fn, call, caller)
 	}
 	f.collect()
 
-	ast.Inspect(decl.decl.Body, func(node ast.Node) bool {
-		if call, ok := node.(*ast.CallExpr); ok {
-			b.call(f, call)
-		}
+	b.stmts(f, decl.decl.Body.List)
 
-		return true
-	})
+	return f.returns
 }
 
 // bind records the caller's arguments and type arguments.
@@ -142,8 +167,12 @@ func (b *builder) bind(f *frame, fn *types.Func, call *ast.CallExpr, caller *fra
 // WithStatus sets, before the calls are read.
 func (f *frame) collect() {
 	counts := map[types.Object]int{}
+	declared := map[types.Object]bool{}
 	assign := func(name ast.Expr, value ast.Expr) {
-		id, ok := name.(*ast.Ident)
+		if name == nil {
+			return
+		}
+		id, ok := ast.Unparen(name).(*ast.Ident)
 		if !ok {
 			return
 		}
@@ -151,6 +180,7 @@ func (f *frame) collect() {
 		if obj == nil {
 			return
 		}
+		declared[obj] = declared[obj] || f.info().Defs[id] != nil
 		counts[obj]++
 		f.assigned[obj] = value
 	}
@@ -173,14 +203,28 @@ func (f *frame) collect() {
 				}
 				assign(name, value)
 			}
+		case *ast.IncDecStmt:
+			assign(node.X, nil)
+		case *ast.RangeStmt:
+			assign(node.Key, nil)
+			assign(node.Value, nil)
+		case *ast.UnaryExpr:
+			if id, ok := ast.Unparen(node.X).(*ast.Ident); ok && node.Op == token.AND {
+				f.mutated[f.info().ObjectOf(id)] = true
+			}
 		}
 
 		return true
 	})
 	for obj, count := range counts {
-		if count != 1 || f.assigned[obj] == nil {
-			delete(f.assigned, obj)
+		// A parameter, or a variable of a function around this one, has a
+		// value before its first assignment here.
+		if count != 1 || f.assigned[obj] == nil || !declared[obj] {
+			f.mutated[obj] = true
 		}
+	}
+	for obj := range f.mutated {
+		delete(f.assigned, obj)
 	}
 
 	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
@@ -361,7 +405,10 @@ func funcKey(fn *types.Func) string {
 }
 
 func constInt(info *types.Info, expr ast.Expr) (int64, bool) {
-	value := info.Types[expr].Value
+	return constInt64(info.Types[expr].Value)
+}
+
+func constInt64(value constant.Value) (int64, bool) {
 	if value == nil || value.Kind() != constant.Int {
 		return 0, false
 	}
@@ -378,11 +425,12 @@ func constString(info *types.Info, expr ast.Expr) (string, bool) {
 	return constant.StringVal(value), true
 }
 
-// call documents what one call in a handler says about the operation.
-func (b *builder) call(f *frame, call *ast.CallExpr) {
+// call documents what one call in a handler says about the operation, and
+// returns what each of the call's results may answer with as an error.
+func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 	fn := callee(f.info(), call)
 	if fn == nil {
-		return
+		return nil
 	}
 	arg := func(i int) ast.Expr {
 		if i < len(call.Args) {
@@ -392,7 +440,18 @@ func (b *builder) call(f *frame, call *ast.CallExpr) {
 		return nil
 	}
 
-	switch key := funcKey(fn); key {
+	key := funcKey(fn)
+	if results, known := b.effect(f, call, fn, key); known {
+		return results
+	}
+
+	switch key {
+	case webPkg + ".Fail":
+		// The error answers with whatever it was given where it was made.
+		for _, one := range f.causesOf(arg(0)) {
+			b.implied(one.status, one.reason)
+		}
+
 	case webPkg + ".Request.Validate", webPkg + ".Request.ValidateIn":
 		b.body(f.result(call), call.Pos(), true)
 	case webPkg + ".Request.ValidateInto":
@@ -415,10 +474,13 @@ func (b *builder) call(f *frame, call *ast.CallExpr) {
 		b.paginate(f, name, arg(1))
 
 	case webPkg + ".Request.PathInt":
+		b.implied(http.StatusNotFound)
+		if b.errorsOnly {
+			break
+		}
 		if p := b.param(f, arg(0), "r.PathInt"); p != nil {
 			p.Schema = &spec.Schema{Type: "integer", Format: "int64"}
 		}
-		b.implied(http.StatusNotFound)
 	case modelPkg + ".FromRoute", modelPkg + ".Builder.FromRoute":
 		b.bound(f, call, arg(1), nil)
 	case modelPkg + ".FromRouteBy", modelPkg + ".Builder.FromRouteBy":
@@ -440,25 +502,25 @@ func (b *builder) call(f *frame, call *ast.CallExpr) {
 		b.respond(f, call, http.StatusOK, "application/octet-stream", nil)
 
 	case webPkg + ".Abort", webPkg + ".Abortf", webPkg + ".Errorf":
-		status, ok := constInt(f.info(), arg(0))
+		status, ok := f.constInt(arg(0))
 		if !ok {
 			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
-			return
+			return nil
 		}
 		b.fail(int(status))
 	case webPkg + ".Invalid", webPkg + ".InvalidErrors":
 		b.implied(http.StatusUnprocessableEntity)
-	case authPkg + ".Authorize":
-		b.implied(http.StatusForbidden)
 
 	default:
 		if strings.HasPrefix(key, "go.laravel.com") {
-			return
+			return nil
 		}
 		if decl, ok := b.g.funcs[fn.Origin()]; ok && followed(fn) {
-			b.walk(decl, call, f, f.statuses[call])
+			return b.walk(decl, call, f, f.statuses[call])
 		}
 	}
+
+	return nil
 }
 
 // followed reports whether one of the application's functions can say
@@ -473,7 +535,11 @@ func followed(fn *types.Func) bool {
 	}
 	for i := range sig.Results().Len() {
 		t := sig.Results().At(i).Type()
-		if isNamed(t, webPkg, "Response") || t.String() == "error" {
+		if isNamed(t, webPkg, "Response") || isError(t) {
+			return true
+		}
+		// A policy returns the function that decides, which may deny.
+		if returned, ok := t.Underlying().(*types.Signature); ok && returned.Results().Len() > 0 && isError(returned.Results().At(returned.Results().Len()-1).Type()) {
 			return true
 		}
 	}
@@ -566,7 +632,7 @@ func constValue(value constant.Value) (any, bool) {
 
 // body documents the request body that the handler reads into t.
 func (b *builder) body(t types.Type, at token.Pos, validated bool) {
-	if t == nil {
+	if t == nil || b.errorsOnly {
 		return
 	}
 	b.implied(http.StatusUnprocessableEntity)
@@ -602,7 +668,7 @@ func hasMethod(t types.Type, name string) bool {
 // t. A parameter that fails its rules is dropped unless it is required, so
 // only a required one can fail the request.
 func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
-	if t == nil {
+	if t == nil || b.errorsOnly {
 		return
 	}
 	st, ok := t.Underlying().(*types.Struct)
@@ -643,6 +709,9 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 }
 
 func (b *builder) paginate(f *frame, name string, size ast.Expr) {
+	if b.errorsOnly {
+		return
+	}
 	b.page = &paging{name: name}
 	if size != nil {
 		b.page.size, _ = constInt(f.info(), size)
@@ -681,6 +750,9 @@ func (b *builder) param(f *frame, expr ast.Expr, reader string) *spec.Parameter 
 // type of the column it is matched against.
 func (b *builder) bound(f *frame, call *ast.CallExpr, name, column ast.Expr) {
 	b.implied(http.StatusNotFound)
+	if b.errorsOnly {
+		return
+	}
 	p := b.param(f, name, "model.FromRoute")
 	if p == nil {
 		return
@@ -750,6 +822,9 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 	if override := cmp.Or(f.statuses[call], f.status); override != 0 {
 		status = override
 	}
+	if b.errorsOnly && status < 400 {
+		return
+	}
 
 	var schema *spec.Schema
 	switch {
@@ -778,31 +853,49 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 }
 
 // fail documents an error that the handler answers with itself.
-func (b *builder) fail(status int) {
-	if status < 400 {
-		b.outcome(status, false)
-		return
+func (b *builder) fail(status int, reason ...string) {
+	out := b.outcome(status, false)
+	out.because(status, reason...)
+	if status >= 400 {
+		out.content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
 	}
-	b.outcome(status, false).content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
 }
 
 // implied documents an error that the framework answers with on the
 // handler's behalf, such as the 422 of a failed validation.
-func (b *builder) implied(status int) {
-	if _, ok := b.status[status]; ok {
-		return
+func (b *builder) implied(status int, reason ...string) {
+	out, ok := b.status[status]
+	if !ok {
+		out = b.outcome(status, true)
+		out.content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
 	}
-	b.outcome(status, true).content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
+	out.because(status, reason...)
 }
 
 func (b *builder) outcome(status int, implied bool) *outcome {
 	out := b.status[status]
 	if out == nil || (out.implied && !implied) {
+		replaced := out
 		out = &outcome{content: map[string][]*spec.Schema{}, implied: implied}
+		if replaced != nil {
+			// Whatever answered the status before still does.
+			out.reasons = replaced.reasons
+		}
 		b.status[status] = out
 	}
 
 	return out
+}
+
+// because records why the status is answered. A cause that doesn't say is
+// the usual one for the status.
+func (out *outcome) because(status int, reason ...string) {
+	if len(reason) == 0 || reason[0] == "" {
+		reason = []string{descriptions[status]}
+	}
+	if reason[0] != "" && !slices.Contains(out.reasons, reason[0]) {
+		out.reasons = append(out.reasons, reason[0])
+	}
 }
 
 var descriptions = map[int]string{
@@ -816,10 +909,9 @@ var descriptions = map[int]string{
 
 // finish writes the parameters and responses that the walk found.
 func (b *builder) finish(read bool) {
-	if slices.ContainsFunc(b.route.Middleware, func(name string) bool { return strings.Contains(name, "Throttle") }) {
-		b.implied(http.StatusTooManyRequests)
+	if b.signed {
+		b.signedParameters()
 	}
-
 	if b.page != nil {
 		b.op.Parameters = append(b.op.Parameters, b.pageParameter())
 	}
@@ -834,7 +926,7 @@ func (b *builder) finish(read bool) {
 	}) {
 		out := b.status[status]
 		succeeds = succeeds || status < 400
-		res := &spec.Response{Description: cmp.Or(descriptions[status], http.StatusText(status), "Response")}
+		res := &spec.Response{Description: cmp.Or(strings.Join(out.reasons, " "), descriptions[status], http.StatusText(status), "Response")}
 		for _, media := range slices.Sorted(func(yield func(string) bool) {
 			for media := range out.content {
 				if !yield(media) {

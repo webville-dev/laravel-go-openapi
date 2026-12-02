@@ -219,6 +219,15 @@ func (g *generator) load(routes []web.Route) error {
 		if pkg, _ := splitHandler(route.Handler); pkg != "" && !slices.Contains(patterns, pkg) {
 			patterns = append(patterns, pkg)
 		}
+		// The application's own middleware is read as its handlers are.
+		for _, name := range route.Middleware {
+			if strings.HasPrefix(name, "go.laravel.com") {
+				continue
+			}
+			if pkg, _ := splitHandler(middlewareName(name)); pkg != "" && !slices.Contains(patterns, pkg) {
+				patterns = append(patterns, pkg)
+			}
+		}
 	}
 
 	loaded, err := packages.Load(&packages.Config{
@@ -429,7 +438,7 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 		g.warn(token.NoPos, "the route has an optional path parameter, which OpenAPI can't say: it is documented as required")
 	}
 
-	b.secure()
+	b.middleware()
 
 	fn, near, why := g.handler(route)
 	pkgPath, symbol := splitHandler(route.Handler)
@@ -495,36 +504,4 @@ func (b *builder) tag(pkg *packages.Package, route web.Route) []string {
 	b.g.tags[name] = cmp.Or(b.g.tags[name], description)
 
 	return []string{name}
-}
-
-// secure documents the authentication that the route's middleware asks
-// for.
-func (b *builder) secure() {
-	guard := slices.ContainsFunc(b.route.Middleware, func(name string) bool {
-		return strings.Contains(strings.ToLower(name), "/auth.via")
-	})
-	session := slices.ContainsFunc(b.route.Middleware, func(name string) bool {
-		return strings.HasSuffix(name, "/auth.Authenticate")
-	})
-
-	switch {
-	case guard:
-		b.g.security.Set("bearerAuth", &spec.SecurityScheme{
-			Type:        "http",
-			Scheme:      "bearer",
-			Description: "Send the API token in the Authorization header: `Authorization: Bearer <token>`.",
-		})
-		b.op.Security = []map[string][]string{{"bearerAuth": {}}}
-	case session:
-		b.g.security.Set("sessionAuth", &spec.SecurityScheme{
-			Type:        "apiKey",
-			In:          "cookie",
-			Name:        cmp.Or(b.g.cfg.SessionCookie, "laravel_session"),
-			Description: "The session cookie that logging in sets.",
-		})
-		b.op.Security = []map[string][]string{{"sessionAuth": {}}}
-	default:
-		return
-	}
-	b.implied(http.StatusUnauthorized)
 }
