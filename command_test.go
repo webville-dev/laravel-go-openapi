@@ -142,3 +142,19 @@ func TestUndocumentedReportsWithoutWriting(t *testing.T) {
 		t.Error("the report wrote the document")
 	}
 }
+
+func TestZeroOptionsGiveTheDefaultTitleAndVersion(t *testing.T) {
+	client, root := app(t, openapi.Options{}, nil)
+	write(t, filepath.Join(root, "go.mod"), "module shop\n\ngo 1.27\n")
+
+	printed := client.Command("openapi:generate --stdout").AssertSuccessful().Stdout
+	for _, want := range []string{`"title": "API"`, `"version": "1.0.0"`} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("the document doesn't contain %s:\n%s", want, printed)
+		}
+	}
+	page := client.Get("/docs/api").AssertOK()
+	if !strings.Contains(page.Body, "<title>API documentation</title>") {
+		t.Errorf("the page isn't titled by the default title:\n%s", page.Body)
+	}
+}

@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -74,7 +73,7 @@ func (p *Package) showUI(r *web.Request) *web.Response {
 	err := pages[settings.UI].Execute(&page, struct {
 		Title, Version, SpecURL string
 	}{
-		Title:   cmp.Or(settings.Title, "API") + " documentation",
+		Title:   settings.Title + " documentation",
 		Version: versions[settings.UI],
 		SpecURL: settings.SpecPath,
 	})

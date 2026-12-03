@@ -106,7 +106,7 @@ func TestATypeWhoseNameIsTakenIsNamedWithItsPackage(t *testing.T) {
 
 	// The document says all the code does, so --strict lets the clash pass.
 	dir, _ := filepath.Abs("testdata/app")
-	result, err := generator.Generate(generator.Config{Dir: dir}, []web.Route{
+	result, err := generator.Generate(withDefaults(generator.Config{Dir: dir}), []web.Route{
 		post("/api/members/{member}/role", "fixture/handlers/members.Update"),
 		post("/api/teams/{team}/members/{member}/role", "fixture/handlers/teammembers.Update"),
 	})

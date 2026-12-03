@@ -232,21 +232,33 @@ func New(options ...Options) *Package {
 	return p
 }
 
+// withDefaults returns the options with each empty setting replaced by the
+// default that its field's comment states. It is the one place the
+// defaults are set: the routes, the command, and the generator all read
+// the options it returns, which Register stores.
+func (o Options) withDefaults() Options {
+	o.Title = cmp.Or(o.Title, "API")
+	o.Version = cmp.Or(o.Version, "1.0.0")
+	o.Output = cmp.Or(o.Output, "docs/openapi.json")
+	o.UI = cmp.Or(o.UI, Scalar)
+	o.Path = cleanPath(cmp.Or(o.Path, "/docs/api"))
+	o.SpecPath = cleanPath(cmp.Or(o.SpecPath, "/docs/openapi.json"))
+	o.SessionCookie = cmp.Or(o.SessionCookie, "laravel_session")
+
+	return o
+}
+
 // Register adds the openapi:generate command and, unless they are disabled,
 // the two routes, named openapi.ui and openapi.spec. Laravel calls it while
 // it builds the application; an application doesn't.
 //
-// It applies the defaults to the Options and reads OPENAPI_DOCS from the
-// application's environment. It returns an error, which stops the
+// It applies the defaults to the Options, as withDefaults does, and reads
+// OPENAPI_DOCS from the application's environment. It returns an error, which stops the
 // application starting, when [Options.UI] is neither [Scalar] nor
 // [SwaggerUI], or when [Options.Path] and [Options.SpecPath] are the same
 // path.
 func (p *Package) Register(app *laravel.Registrar) error {
-	settings := p.options
-	settings.Output = cmp.Or(settings.Output, "docs/openapi.json")
-	settings.UI = cmp.Or(settings.UI, Scalar)
-	settings.Path = cleanPath(cmp.Or(settings.Path, "/docs/api"))
-	settings.SpecPath = cleanPath(cmp.Or(settings.SpecPath, "/docs/openapi.json"))
+	settings := p.options.withDefaults()
 	settings.Disabled = !app.Env().Bool("OPENAPI_DOCS", !settings.Disabled)
 
 	if settings.UI != Scalar && settings.UI != SwaggerUI {

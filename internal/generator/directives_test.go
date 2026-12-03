@@ -24,7 +24,7 @@ var annotated = []web.Route{
 // left.
 func TestDirectivesSayWhatTheCodeCant(t *testing.T) {
 	cfg := generator.Config{Dir: "testdata/app"}
-	result, err := generator.Generate(cfg, annotated)
+	result, err := generator.Generate(withDefaults(cfg), annotated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestCoverageCountsTheSummaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := generator.Generate(generator.Config{Dir: dir}, misused)
+	result, err := generator.Generate(withDefaults(generator.Config{Dir: dir}), misused)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package generator
 
 import (
-	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -168,7 +167,7 @@ func (b *builder) secure(scheme string) {
 		b.g.security.Set("sessionAuth", &spec.SecurityScheme{
 			Type:        "apiKey",
 			In:          "cookie",
-			Name:        cmp.Or(b.g.cfg.SessionCookie, "laravel_session"),
+			Name:        b.g.cfg.SessionCookie,
 			Description: "The session cookie that logging in sets.",
 		})
 		b.op.Security = []map[string][]string{{"sessionAuth": {}}}

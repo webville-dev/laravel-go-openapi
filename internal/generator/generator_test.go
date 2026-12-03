@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
@@ -47,6 +48,16 @@ var routes = []web.Route{
 	{URI: "/api/{fallback...}", Handler: "go.laravel.com.notFound", JSON: true},
 }
 
+// withDefaults fills in what the package's Options default to, as the
+// package does before it calls the generator, which sets no defaults.
+func withDefaults(cfg generator.Config) generator.Config {
+	cfg.Title = cmp.Or(cfg.Title, "API")
+	cfg.Version = cmp.Or(cfg.Version, "1.0.0")
+	cfg.SessionCookie = cmp.Or(cfg.SessionCookie, "laravel_session")
+
+	return cfg
+}
+
 func generate(t *testing.T, cfg generator.Config) *generator.Result {
 	t.Helper()
 
@@ -55,7 +66,7 @@ func generate(t *testing.T, cfg generator.Config) *generator.Result {
 		t.Fatal(err)
 	}
 	cfg.Dir = dir
-	result, err := generator.Generate(cfg, routes)
+	result, err := generator.Generate(withDefaults(cfg), routes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +158,7 @@ func TestIncludeChoosesTheRoutes(t *testing.T) {
 }
 
 func TestSourceThatDoesntCompileIsAnError(t *testing.T) {
-	_, err := generator.Generate(generator.Config{Dir: t.TempDir()}, routes)
+	_, err := generator.Generate(withDefaults(generator.Config{Dir: t.TempDir()}), routes)
 	if err == nil {
 		t.Fatal("generating from a directory with no Go module succeeded")
 	}
@@ -156,7 +167,7 @@ func TestSourceThatDoesntCompileIsAnError(t *testing.T) {
 // A handler whose package has no source to read, such as one that a test
 // registered, costs its own route a warning and not the whole document.
 func TestAHandlerWithoutSourceIsAWarning(t *testing.T) {
-	result, err := generator.Generate(generator.Config{Dir: "testdata/app"}, []web.Route{
+	result, err := generator.Generate(withDefaults(generator.Config{Dir: "testdata/app"}), []web.Route{
 		{URI: "/api/health", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.health", JSON: true},
 		{URI: "/api/gone", Methods: []string{"GET", "HEAD"}, Handler: "fixture/nowhere.Show", JSON: true},
 		{URI: "/api/inline", Methods: []string{"GET", "HEAD"}, Handler: "fixture/nowhere_test.TestIt.func1", JSON: true},

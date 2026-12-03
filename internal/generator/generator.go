@@ -28,16 +28,16 @@ import (
 )
 
 // Config says what to document and how. It is the part of the package's
-// Options that decides what the document says. The zero Config documents
-// the API group's routes of the application in the current directory.
+// Options that decides what the document says, with the Options' defaults
+// already applied: the generator sets none of its own, so Title, Version,
+// and SessionCookie are written as they are given.
 type Config struct {
 	// Dir is the application's root, where its go.mod is. Its packages are
 	// loaded as ./... from there. Empty is the current directory.
 	Dir string
 
-	// Title, Version, and Description are the document's info. Title
-	// defaults to "API" and Version to "1.0.0". An empty Description is
-	// left out.
+	// Title, Version, and Description are the document's info. An empty
+	// Description is left out.
 	Title       string
 	Version     string
 	Description string
@@ -54,8 +54,8 @@ type Config struct {
 	// Laravel does.
 	ExactLengths bool
 
-	// SessionCookie names the session cookie, for routes behind
-	// auth.Authenticate alone.
+	// SessionCookie names the session cookie in the security scheme of
+	// routes behind auth.Authenticate alone.
 	SessionCookie string
 
 	// RequireSummaries warns about each handler whose operations have no
@@ -271,9 +271,9 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 	doc := &spec.Document{
 		OpenAPI: "3.1.0",
 		Info: spec.Info{
-			Title:       cmp.Or(cfg.Title, "API"),
+			Title:       cfg.Title,
 			Description: cfg.Description,
-			Version:     cmp.Or(cfg.Version, "1.0.0"),
+			Version:     cfg.Version,
 		},
 		Paths: spec.NewMap[*spec.PathItem](),
 	}

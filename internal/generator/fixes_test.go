@@ -38,7 +38,7 @@ func documentIn(t *testing.T, dir string, cfg generator.Config, routes ...web.Ro
 		t.Fatal(err)
 	}
 	cfg.Dir = dir
-	result, err := generator.Generate(cfg, routes)
+	result, err := generator.Generate(withDefaults(cfg), routes)
 	if err != nil {
 		t.Fatal(err)
 	}
