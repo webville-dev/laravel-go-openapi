@@ -763,17 +763,11 @@
             "minLength": 3
           },
           "slug": {
-            "description": "Identifies the post in URLs. No other post may have it.\n\nMust be at most 80 characters, not counting surrounding whitespace.",
+            "description": "Identifies the post in URLs. No other post may have it.",
             "type": "string",
+            "pattern": "^[0-9a-z]+(?:-[0-9a-z]+)*$",
             "minLength": 1,
-            "allOf": [
-              {
-                "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,78}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$"
-              },
-              {
-                "pattern": "^[0-9a-z]+(?:-[0-9a-z]+)*$"
-              }
-            ],
+            "maxLength": 80,
             "x-rules": [
               "unique:Post"
             ]
