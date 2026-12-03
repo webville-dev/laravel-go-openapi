@@ -181,6 +181,17 @@ func printClass(out *strings.Builder, ranges []rune) error {
 		}
 		ranges, negated = gaps, true
 	}
+	// A class of every character has no gaps, and one of no character has
+	// no ranges. ECMA-262 reads [^] and [] as those, and Go reads neither.
+	if len(ranges) == 0 {
+		if negated {
+			out.WriteString(`[\s\S]`)
+		} else {
+			out.WriteString(`[^\s\S]`)
+		}
+
+		return nil
+	}
 
 	var tables []string
 	if len(ranges)/2 > tableRanges {

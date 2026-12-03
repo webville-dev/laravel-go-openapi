@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,8 @@ var translations = []struct {
 	{"a word boundary", `\bgo\b`, `\bgo\b`, []string{"go", "let's go now", "gopher", "ago"}},
 	{"nothing anchored", `ab+`, `ab+`, []string{"xabbx", "a", ""}},
 	{"an empty alternative", `^(a|)$`, `^(?:a|(?:))$`, []string{"a", "", "b"}},
+	{"a class of every character", `^0[\PN\pN]$`, `^0[\s\S]$`, []string{"0a", "01", "0\n", "0😀", "0", "a"}},
+	{"a class of no character", `^a[^\s\S]?$`, `^a[^\s\S]?$`, []string{"a", "ab", "a\n", ""}},
 }
 
 func TestGoPatternsAreTranslatedForECMA262(t *testing.T) {
@@ -131,6 +134,26 @@ func TestAPatternWithNoTranslationSaysWhy(t *testing.T) {
 	if _, err := ecmaPattern("^" + strings.Repeat("(?i:abcdefghij)", 60) + "$"); err == nil || !strings.Contains(err.Error(), "characters once translated") {
 		t.Errorf("a translation of thousands of characters is written out: %v", err)
 	}
+}
+
+// Whatever Go parses and the translator accepts, Go compiles once
+// translated: a document's pattern never stops a validator written in Go.
+func FuzzECMAPattern(f *testing.F) {
+	for _, tc := range translations {
+		f.Add(tc.source)
+	}
+	f.Fuzz(func(t *testing.T, source string) {
+		if _, err := syntax.Parse(source, syntax.Perl); err != nil {
+			return
+		}
+		got, err := ecmaPattern(source)
+		if err != nil {
+			return
+		}
+		if _, err := regexp.Compile(got); err != nil {
+			t.Errorf("ecmaPattern(%q) = %q, which Go can't compile: %v", source, got, err)
+		}
+	})
 }
 
 // node runs a script with Node, skipping the test where Node isn't
