@@ -285,8 +285,15 @@ and reported.
 | `*db.Paginator[T]`, `SimplePaginator`, `CursorPaginator` | The shape their `MarshalJSON` writes (`data`, `current_page`, `next_page_url`, `per_page`, and so on), as a component such as `PostPaginator` |
 | Doc comments | An operation's summary and description; a schema's, property's, and package's (tag's) description. A `Deprecated:` paragraph marks an operation, schema, or property deprecated |
 
-Operations are named after the route's name, or else its handler, and
-tagged by the handler's package.
+Operations are tagged by the handler's package. An operation's ID is its
+route's name, or else its handler, such as `posts.index`. The second
+operation to want an ID has its method added: a route that answers PUT and
+PATCH is `posts.update` and `posts.update.patch`. The routes' names are
+given out before any handler's, so a name is never taken by a handler. An
+ID that is taken even with its method, as when one handler answers three
+GET routes, is numbered (`posts.index.get.2`) and reported with the route
+that has it, since which route gets the number depends on their order. The
+fix is Laravel's own: `route.Get("/archive", posts.Index).Name("posts.archive")`.
 
 ### Component names
 

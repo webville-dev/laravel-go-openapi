@@ -291,3 +291,62 @@ func TestBindIsDocumentedWithoutTheFormsRules(t *testing.T) {
 	equal(t, "NoteUnvalidated", doc.schema("NoteUnvalidated"), nil)
 	doc.wantWarnings()
 }
+
+func named(name string, route web.Route) web.Route {
+	route.Name = name
+
+	return route
+}
+
+// Every operation has an ID of its own. A route's name is its ID before
+// any handler's is, the method tells two routes of one handler apart, and
+// what is still taken after that is numbered and reported.
+func TestOperationIDsAreUnique(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		// One handler on three routes of one method.
+		get("/api/a", "fixture/handlers/shapes.Apart"),
+		get("/api/b", "fixture/handlers/shapes.Apart"),
+		get("/api/c", "fixture/handlers/shapes.Apart"),
+		// A handler whose ID a later route is named.
+		get("/api/members/{member}", "fixture/handlers/levels.Show"),
+		named("levels.show", get("/api/levels", "fixture/handlers/shapes.Lists")),
+		// A route named what the method would make of another's ID.
+		get("/api/d", "fixture/handlers/shapes.Kinds"),
+		get("/api/e", "fixture/handlers/shapes.Kinds"),
+		named("shapes.kinds.get", get("/api/f", "fixture/handlers/shapes.Overlapping")),
+		// One route with two methods, as before.
+		named("drafts.save", web.Route{URI: "/api/drafts", Methods: []string{"PUT", "PATCH"}, Handler: "fixture/handlers/drafts.Save", JSON: true}),
+	)
+
+	seen := map[string]string{}
+	for path, item := range doc.at("paths").(map[string]any) {
+		for method, op := range item.(map[string]any) {
+			id, _ := op.(map[string]any)["operationId"].(string)
+			if other, ok := seen[id]; ok || id == "" {
+				t.Errorf("%s %s has the operation ID %q, as %s has", method, path, id, other)
+			}
+			seen[id] = method + " " + path
+		}
+	}
+	for id, want := range map[string]string{
+		"shapes.apart":       "get /api/a",
+		"shapes.apart.get":   "get /api/b",
+		"shapes.apart.get.2": "get /api/c",
+		"levels.show":        "get /api/levels",
+		"levels.show.get":    "get /api/members/{member}",
+		"shapes.kinds":       "get /api/d",
+		"shapes.kinds.get":   "get /api/f",
+		"shapes.kinds.get.2": "get /api/e",
+		"drafts.save":        "put /api/drafts",
+		"drafts.save.patch":  "patch /api/drafts",
+	} {
+		if seen[id] != want {
+			t.Errorf("%s is the ID of %q, want of %q", id, seen[id], want)
+		}
+	}
+
+	doc.wantWarnings(
+		"GET /api/c: the operation ID shapes.apart.get is GET /api/b's, so this one is shapes.apart.get.2",
+		"GET /api/e: the operation ID shapes.kinds.get is GET /api/f's, so this one is shapes.kinds.get.2",
+	)
+}

@@ -223,7 +223,7 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		doc.Servers = append(doc.Servers, spec.Server{URL: server})
 	}
 
-	ids := map[string]int{}
+	var identified []operationOf
 	for _, route := range routes {
 		methods := slices.DeleteFunc(slices.Clone(route.Methods), func(method string) bool { return method == http.MethodHead })
 		path, params := openAPIPath(route.URI)
@@ -241,10 +241,7 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 				continue
 			}
 			if op.OperationID != "" {
-				ids[op.OperationID]++
-				if n := ids[op.OperationID]; n > 1 {
-					op.OperationID = fmt.Sprintf("%s.%s", op.OperationID, strings.ToLower(method))
-				}
+				identified = append(identified, operationOf{op: op, route: g.route, method: method, named: route.Name != ""})
 			}
 
 			item, ok := doc.Paths.Get(path)
@@ -258,6 +255,7 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		}
 	}
 
+	g.identify(identified)
 	g.route = ""
 	doc.Tags = g.tagList()
 
@@ -285,6 +283,52 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 	}
 
 	return &Result{Document: doc, Warnings: g.warnings, Coverage: g.coverage}, nil
+}
+
+// operationOf is an operation with the route and method it answers.
+type operationOf struct {
+	op *spec.Operation
+	// route is the method and path, as warnings name it.
+	route, method string
+	// named marks an operation whose ID is its route's name.
+	named bool
+}
+
+// identify makes every operation's ID its own. An ID is the route's name,
+// or else the handler's, and the method is added to the second of two that
+// are the same: a route that answers PUT and PATCH is tickets.update and
+// tickets.update.patch. The routes' names are given out first, so that no
+// handler's ID takes a name that a route was given. An ID that is taken
+// even with its method is numbered and reported, with the route that has
+// it.
+func (g *generator) identify(operations []operationOf) {
+	holders := map[string]string{}
+	for _, named := range []bool{true, false} {
+		for _, one := range operations {
+			if one.named != named {
+				continue
+			}
+
+			id := one.op.OperationID
+			if _, taken := holders[id]; taken {
+				id += "." + strings.ToLower(one.method)
+			}
+			if holder, taken := holders[id]; taken {
+				wanted := id
+				for n := 2; taken; n++ {
+					id = fmt.Sprintf("%s.%d", wanted, n)
+					_, taken = holders[id]
+				}
+				g.route = one.route
+				g.warn(token.NoPos, fmt.Sprintf(
+					"the operation ID %s is %s's, so this one is %s, and which is which depends on the routes' order: give one of the routes a name of its own with Name",
+					wanted, holder, id,
+				))
+			}
+			holders[id] = one.route
+			one.op.OperationID = id
+		}
+	}
 }
 
 // forget drops the warnings from mark on, for a value that a directive

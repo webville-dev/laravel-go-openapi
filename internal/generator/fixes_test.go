@@ -288,7 +288,7 @@ func TestAMissingRowIsA404WhereItFailsTheRequest(t *testing.T) {
 
 func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
 	const show = "fixture/handlers/flow.Show"
-	doc := documentOf(t, generator.Config{},
+	routes := []web.Route{
 		get("/api/open", show),
 		get("/api/staff", show, "fixture/middleware.RequireStaff"),
 		get("/api/tenant", show, "fixture/middleware.(*Tenant)", "fixture/middleware.Maintenance"),
@@ -297,7 +297,12 @@ func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
 		get("/api/verified", show, "go.laravel.com/auth.via[fixture/models.User]", "go.laravel.com/auth.RequireVerifiedEmail"),
 		get("/api/throttled", show, "go.laravel.com/middleware.Throttle", "go.laravel.com.unparsedBody"),
 		get("/api/session", show, "go.laravel.com/auth.Authenticate"),
-	)
+	}
+	// One handler answers every route, so each has a name for its ID.
+	for i := range routes {
+		routes[i].Name = strings.TrimPrefix(routes[i].URI, "/api/")
+	}
+	doc := documentOf(t, generator.Config{}, routes...)
 
 	equal(t, "an open route's statuses", doc.statuses("/api/open", "get"), []string{"200"})
 	equal(t, "a staff route's statuses", doc.statuses("/api/staff", "get"), []string{"200", "403"})
