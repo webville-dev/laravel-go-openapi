@@ -15,24 +15,42 @@ import (
 	"go.laravel.com/console"
 )
 
-// generate is the openapi:generate command.
+// generate is the openapi:generate command. It implements Laravel's
+// Command, and the flags that Flags declares are its only state.
+//
+// The flags are read in this order of precedence: --strict fails before
+// anything is written, --undocumented then --stdout write no file, and
+// --check compares the file where a plain run would write it.
 type generate struct {
 	pkg *Package
 
+	// output is --output: the file to write or check, in place of
+	// Options.Output. A relative path is relative to the application's
+	// root.
 	output string
+	// stdout is --stdout: the document is printed and no file is written.
 	stdout bool
-	check  bool
+	// check is --check: nothing is written, and the command fails unless
+	// the file on disk is byte for byte the generated document.
+	check bool
+	// strict is --strict: the command fails when the report has warnings.
+	// Notes, the generator's advisory warnings, don't count.
 	strict bool
 
+	// undocumented is --undocumented: the handlers without a summary are
+	// listed on standard error and no file is written.
 	undocumented bool
 }
 
+// Name returns the name the command is run by.
 func (*generate) Name() string { return "openapi:generate" }
 
+// Description returns the line that the application's command list shows.
 func (*generate) Description() string {
 	return "Write the API's OpenAPI document from its routes and handlers"
 }
 
+// Flags declares the command's flags, each false or empty by default.
 func (cmd *generate) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&cmd.output, "output", "", "Write the document to this `path` instead of the package's Output")
 	flags.BoolVar(&cmd.stdout, "stdout", false, "Print the document instead of writing it")
@@ -41,6 +59,15 @@ func (cmd *generate) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&cmd.undocumented, "undocumented", false, "List the handlers that have no summary, and write nothing")
 }
 
+// Run generates the document from the source in the application's root
+// and writes it to Options.Output, or does what the flags ask instead.
+//
+// The warnings, the notes, and the count of operations without a summary
+// go to standard error, so that --stdout prints the document alone. Run
+// returns an error, which makes the command exit with a failure, when the
+// source can't be read, when --strict is set and there are warnings, when
+// --check is set and the file is missing or out of date, or when the file
+// can't be written.
 func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	root, err := filepath.Abs(config.From(ctx).App.BasePath)
 	if err != nil {
@@ -138,7 +165,10 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 }
 
 // firstDifference shows where the document on disk first differs from the
-// generated one, with the lines around it.
+// generated one: the number of the first line that differs, the two lines
+// before it, and up to three lines of each from there, marked - for the
+// file's and + for the generated ones. It is a pointer to what changed in
+// the source and not a full diff.
 func firstDifference(current, generated []byte) string {
 	old, updated := strings.Split(string(current), "\n"), strings.Split(string(generated), "\n")
 	at := 0

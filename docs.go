@@ -21,6 +21,10 @@ const (
 	swaggerUIVersion = "5.36.0"
 )
 
+// pages are the HTML of each UI: a page that loads the UI's script and
+// points it at the document's URL. Each is executed with Title, Version,
+// and SpecURL. html/template escapes SpecURL as a JavaScript string, so a
+// path of the application's choosing can't break out of the script.
 var pages = map[UI]*template.Template{
 	Scalar: template.Must(template.New("scalar").Parse(`<!doctype html>
 <html lang="en">
@@ -57,9 +61,12 @@ SwaggerUIBundle({ url: {{.SpecURL}}, dom_id: '#swagger-ui', deepLinking: true })
 `)),
 }
 
+// versions are the versions of each UI's script that the pages load.
 var versions = map[UI]string{Scalar: scalarVersion, SwaggerUI: swaggerUIVersion}
 
-// showUI serves the page that renders the document.
+// showUI serves the page that renders the document. The page holds only
+// the title and the document's URL: the browser fetches the document
+// itself, so the page is served even before the document is generated.
 func (p *Package) showUI(r *web.Request) *web.Response {
 	settings := p.settings.Load()
 
@@ -78,8 +85,10 @@ func (p *Package) showUI(r *web.Request) *web.Response {
 	return web.HTML(page.String())
 }
 
-// showSpec serves the document: the embedded one, or else the file that
-// openapi:generate wrote.
+// showSpec serves the document as application/json: the embedded one, or
+// else the file that openapi:generate wrote, read from disk on each
+// request. It answers 404, with a message that says to run the command,
+// when neither is there, and 500 when the document can't be read.
 func (p *Package) showSpec(r *web.Request) *web.Response {
 	settings := p.settings.Load()
 
