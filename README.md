@@ -166,7 +166,7 @@ Read from the AST of the form's `Rules()` method.
 
 | Code | Document |
 | --- | --- |
-| `web.JSON(v)` | 200 with v's schema |
+| `web.JSON(v)` | 200 with v's schema. A map written out in the handler with constant keys, such as `map[string]string{"message": "Sent."}` or `map[string]any{"data": posts}`, is an object with those properties, all required |
 | `web.Created(v)`, `web.NoContent()` | 201, 204 |
 | `.WithStatus(code)` | That status |
 | `web.Text`, `web.HTML`, `web.Redirect` | Their content types and statuses |

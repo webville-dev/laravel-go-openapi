@@ -60,3 +60,15 @@ func TestIntegerEnumsNameTheirValues(t *testing.T) {
 	equal(t, "level's values", doc.schema("Promote", "properties", "level", "enum"), []int{1, 2})
 	equal(t, "level's names", doc.schema("Promote", "properties", "level", "x-enum-varnames"), []string{"Member", "Admin"})
 }
+
+// A map written out in the handler has the keys it is written with,
+// whatever the type of its values.
+func TestATypedMapLiteralDocumentsItsKeys(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, post("/api/accounts", "fixture/handlers/accounts.Store"))
+
+	equal(t, "the 201's schema", doc.at("paths", "/api/accounts", "post", "responses", "201", "content", "application/json", "schema"), map[string]any{
+		"properties": map[string]any{"email": map[string]any{"type": "string"}},
+		"required":   []string{"email"},
+		"type":       "object",
+	})
+}

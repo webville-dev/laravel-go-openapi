@@ -37,9 +37,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": {
-                    "type": "string"
-                  }
+                  "properties": {
+                    "laravel": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "laravel"
+                  ]
                 }
               }
             }

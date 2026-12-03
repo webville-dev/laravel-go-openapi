@@ -926,12 +926,15 @@ func (g *generator) valueSchema(f *frame, expr ast.Expr) *spec.Schema {
 }
 
 // literal returns the schema of a map literal whose keys are constants,
-// such as map[string]any{"data": posts, "total": total}.
+// such as map[string]any{"data": posts, "total": total} or
+// map[string]string{"message": "Sent."}. A value of a map of any is read
+// from the expression, and of any other map from the map's type.
 func (g *generator) literal(f *frame, lit *ast.CompositeLit) *spec.Schema {
 	m, ok := f.typeOf(lit).Underlying().(*types.Map)
-	if !ok || !types.IsInterface(m.Elem()) || len(lit.Elts) == 0 {
+	if !ok || len(lit.Elts) == 0 {
 		return nil
 	}
+	open := types.IsInterface(m.Elem())
 
 	schema := &spec.Schema{Type: "object", Properties: spec.NewMap[*spec.Schema]()}
 	for _, element := range lit.Elts {
@@ -944,7 +947,11 @@ func (g *generator) literal(f *frame, lit *ast.CompositeLit) *spec.Schema {
 			return nil
 		}
 		name := constant.StringVal(key)
-		schema.Properties.Set(name, g.valueSchema(f, pair.Value))
+		if open {
+			schema.Properties.Set(name, g.valueSchema(f, pair.Value))
+		} else {
+			schema.Properties.Set(name, g.schema(m.Elem(), response, pair.Value.Pos()))
+		}
 		schema.Required = append(schema.Required, name)
 	}
 
