@@ -115,7 +115,23 @@ func TestTheCommandCountsMissingSummaries(t *testing.T) {
 	if strings.Contains(counted.Stdout, "have no summary") {
 		t.Errorf("the count is in the document's output")
 	}
-	client.Command("openapi:generate --stdout --undocumented").AssertSuccessful().
+	client.Command("openapi:generate --undocumented").AssertSuccessful().
 		AssertErrorOutputContains("1 of ").
 		AssertErrorOutputContains("(GET /api/ping)")
+}
+
+// --undocumented is a report: it writes no document, and says so when
+// nothing is missing.
+func TestUndocumentedOnlyReports(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "openapi.json")
+	result := tests.New(t).Command("openapi:generate --undocumented --output " + path).
+		AssertSuccessful().
+		AssertErrorOutputContains("operations have a summary.").
+		AssertErrorOutputMissing("Wrote ")
+	if result.Stdout != "" {
+		t.Errorf("the report printed a document:\n%s", result.Stdout)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the report wrote %s", path)
+	}
 }

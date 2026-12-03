@@ -79,7 +79,7 @@ same bytes: the document never reads the environment.
 | `--stdout` | Print the document instead of writing it |
 | `--check` | Write nothing; exit 1 and show the first difference if the file is out of date or missing |
 | `--strict` | Exit 1 if anything in the API couldn't be read, or a directive is wrong (see [Warnings](#warnings)) |
-| `--undocumented` | List the handlers that have no summary (see [Summaries](#summaries)) |
+| `--undocumented` | List the handlers that have no summary, and write nothing (see [Summaries](#summaries)) |
 
 The command needs the Go toolchain and the application's source, so run it
 in development and CI, not from a deployed binary. The deployed binary
@@ -394,7 +394,7 @@ When some operations have none, the command says so on standard error:
 12 of 75 operations have no summary: --undocumented lists their handlers
 ```
 
-`--undocumented` lists each handler once, with its position and routes.
+`--undocumented` lists each handler once, with its position and routes, and writes no document.
 `Options.RequireSummaries` makes each a warning, so that `--strict` fails
 until every handler has a summary.
 

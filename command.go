@@ -38,7 +38,7 @@ func (cmd *generate) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&cmd.stdout, "stdout", false, "Print the document instead of writing it")
 	flags.BoolVar(&cmd.check, "check", false, "Write nothing, and fail if the document on disk is out of date")
 	flags.BoolVar(&cmd.strict, "strict", false, "Fail if any part of the API couldn't be read from the source")
-	flags.BoolVar(&cmd.undocumented, "undocumented", false, "List the handlers that have no summary")
+	flags.BoolVar(&cmd.undocumented, "undocumented", false, "List the handlers that have no summary, and write nothing")
 }
 
 func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
@@ -72,6 +72,8 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 				fmt.Fprintf(c.Stderr(), "  %s\n", handler)
 			}
 		}
+	} else if cmd.undocumented {
+		fmt.Fprintf(c.Stderr(), "All %d operations have a summary.\n", report.Operations)
 	}
 	if cmd.strict && len(warnings) > 0 {
 		parts := "parts"
@@ -80,6 +82,12 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 		}
 
 		return fmt.Errorf("openapi: %d %s of the API couldn't be read from the source, and --strict allows none", len(warnings), parts)
+	}
+
+	// --undocumented is a report on the source: it leaves the document
+	// alone.
+	if cmd.undocumented {
+		return nil
 	}
 
 	if cmd.stdout {
