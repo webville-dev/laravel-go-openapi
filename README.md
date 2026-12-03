@@ -15,15 +15,15 @@ The package adds:
 ## Install
 
 ```sh
-go get github.com/example/laravel-openapi
+go get github.com/webville-dev/laravel-go-openapi
 ```
 
 This module isn't published. Until it is, point at a checkout:
 
 ```
 // go.mod
-require github.com/example/laravel-openapi v0.0.0
-replace github.com/example/laravel-openapi => ../openapi
+require github.com/webville-dev/laravel-go-openapi v0.0.0
+replace github.com/webville-dev/laravel-go-openapi => ../openapi
 ```
 
 Embed the generated document, in `docs/docs.go`:

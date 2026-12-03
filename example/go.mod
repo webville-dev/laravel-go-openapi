@@ -5,7 +5,7 @@ go 1.27
 ignore ./node_modules
 
 require (
-	github.com/example/laravel-openapi v0.0.0
+	github.com/webville-dev/laravel-go-openapi v0.0.0
 	github.com/pb33f/libopenapi v0.45.2
 	github.com/pb33f/libopenapi-validator v0.16.5
 	go.laravel.com v0.1.0
@@ -59,4 +59,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/example/laravel-openapi => ../openapi
+replace github.com/webville-dev/laravel-go-openapi => ../

@@ -9,7 +9,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
-	openapi "github.com/example/laravel-openapi"
+	openapi "github.com/webville-dev/laravel-go-openapi"
 
 	"app/commands"
 	"app/database/migrations"

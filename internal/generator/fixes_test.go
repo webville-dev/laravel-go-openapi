@@ -12,8 +12,8 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/example/laravel-openapi/internal/generator"
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/generator"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // document is a generated document as the JSON it is written as.

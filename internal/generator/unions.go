@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // A union is what //openapi:type declares: the types that an open value

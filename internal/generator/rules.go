@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // fieldRules are the rules of one field, as read from the source of its

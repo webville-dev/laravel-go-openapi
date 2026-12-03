@@ -23,7 +23,7 @@ import (
 	"go.laravel.com/web"
 	"golang.org/x/tools/go/packages"
 
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // Config says what to document and how.

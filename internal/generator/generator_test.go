@@ -11,8 +11,8 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/example/laravel-openapi/internal/generator"
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/generator"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files with what the generator writes now")

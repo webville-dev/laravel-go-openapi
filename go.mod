@@ -1,4 +1,4 @@
-module github.com/example/laravel-openapi
+module github.com/webville-dev/laravel-go-openapi
 
 go 1.27
 

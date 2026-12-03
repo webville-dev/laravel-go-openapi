@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // mode is which direction a schema describes. A request's schema takes its

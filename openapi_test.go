@@ -14,7 +14,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	openapi "github.com/example/laravel-openapi"
+	openapi "github.com/webville-dev/laravel-go-openapi"
 )
 
 const (

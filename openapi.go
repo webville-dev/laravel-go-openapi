@@ -24,8 +24,8 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	"github.com/example/laravel-openapi/internal/generator"
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/generator"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // UI is the page that shows the document at [Options.Path].

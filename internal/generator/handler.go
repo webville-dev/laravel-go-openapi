@@ -16,7 +16,7 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 const (

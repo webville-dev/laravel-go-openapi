@@ -7,8 +7,8 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/example/laravel-openapi/internal/generator"
-	"github.com/example/laravel-openapi/internal/spec"
+	"github.com/webville-dev/laravel-go-openapi/internal/generator"
+	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
 // annotated are the routes of the fixture's package that uses directives.
