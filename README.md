@@ -157,7 +157,7 @@ Read from the AST of the form's `Rules()` method.
 | `Filled` | `minLength: 1`, `minItems: 1`, or `minProperties: 1` for a map, and never null; the field may still be left out |
 | `Accepted`, `Declined` | `required`, and `enum: [true]` or `[false]` for a bool, or the words Laravel takes (`yes`, `on`, `1`, `true`) for a string |
 | `Min`, `Max`, `Between`, `Size` | By the field's type: length for strings, `minimum`/`maximum` for numbers, `minItems`/`maxItems` for slices |
-| `In`, `NotIn` | `enum`, `not: {enum}`. Typed constants are followed to their values, and so is a list that never changes: a package-level or local slice or array of constants that nothing assigns to, appends to, or takes the address of |
+| `In`, `NotIn` | `enum`, `not: {enum}`. Typed constants are followed to their values, and so is a list that never changes: a package-level or local slice or array of constants that nothing assigns to, appends to, or takes the address of. A plain field whose `In` lists every constant of a type, such as a `string` with `In(PlanFree, PlanPro, PlanEnterprise)`, is a `$ref` to that type's component, as a field of the type is; values that only equal a type's, such as `In("free", "pro", "enterprise")`, and a part of a type's values stay the field's own `enum` |
 | `Email`, `URL`, `UUID`, `IPv4`, `IPv6`, `Date`, `DateTime` | `format` |
 | `Base64` | `contentEncoding: base64` |
 | `Regex` | `pattern`, translated (see [Patterns](#patterns)) |

@@ -480,3 +480,31 @@ func TestQueryDefaultsAreReadFromTheStructReadInto(t *testing.T) {
 	equal(t, "size", doc.parameter("/api/listing", "get", "size")["schema"], map[string]any{"type": "integer", "format": "int64", "default": 20})
 	doc.wantWarnings()
 }
+
+// A string that rule.In checks against every constant of a named type is
+// documented as that type's component, as a field of the type is: a client
+// then has one type for the value, and not a second with the same values.
+func TestInOverATypesConstantsRefersToItsEnum(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		post("/api/choices", "fixture/handlers/enums.Store"),
+		get("/api/choices", "fixture/handlers/enums.List"),
+	)
+	const status = "#/components/schemas/Status"
+	property := func(name string) any { return doc.schema("Choices", "properties", name) }
+
+	equal(t, "Status", doc.schema("Status", "enum"), []string{"open", "closed"})
+	equal(t, "stage", property("stage"), map[string]string{"$ref": status, "description": "Where the ticket stands."})
+	equal(t, "stages", property("stages"), map[string]any{"type": "array", "items": map[string]string{"$ref": status}})
+	equal(t, "listed", property("listed"), map[string]string{"$ref": status})
+
+	// Values that only happen to be a type's, and a part of a type's
+	// values, stay the field's own.
+	equal(t, "phase", property("phase"), map[string]any{"type": "string", "enum": []string{"open", "closed"}})
+	equal(t, "step", property("step"), map[string]any{"type": "string", "enum": []string{"open"}})
+
+	// A query parameter keeps its description and default beside the
+	// reference.
+	stage := doc.parameter("/api/choices", "get", "stage")
+	equal(t, "the stage parameter's schema", stage["schema"], map[string]string{"$ref": status, "default": "open"})
+	equal(t, "the stage parameter's description", stage["description"], "The stage of the tickets to list.\n\nIgnored when it isn't valid.")
+}

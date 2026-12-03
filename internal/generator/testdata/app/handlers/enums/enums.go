@@ -45,6 +45,13 @@ type Choices struct {
 	Region  string `json:"region"`
 	Sort    string `json:"sort"`
 	Shadow  string `json:"shadow"`
+
+	// Stage is where the ticket stands.
+	Stage  string   `json:"stage"`
+	Stages []string `json:"stages"`
+	Listed string   `json:"listed"`
+	Phase  string   `json:"phase"`
+	Step   string   `json:"step"`
 }
 
 func (f *Choices) Rules() validation.Rules {
@@ -77,6 +84,15 @@ func (f *Choices) Rules() validation.Rules {
 		rule.Field(&f.Region, rule.In(models.Regions...)),
 		rule.Field(&f.Sort, rule.In(sorts...)),
 		rule.Field(&f.Shadow, rule.In(sizes...)),
+
+		// A string checked against every constant of a type is that type.
+		rule.Field(&f.Stage, rule.Required, rule.In(models.Open, models.Closed)),
+		rule.Field(&f.Stages, rule.Each(rule.In(models.Open, models.Closed))),
+		rule.Field(&f.Listed, rule.In(models.Statuses...)),
+		// The same values written out aren't the type's, and nor is a part
+		// of them.
+		rule.Field(&f.Phase, rule.In("open", "closed")),
+		rule.Field(&f.Step, rule.In(models.Open)),
 	)
 }
 
@@ -94,11 +110,19 @@ func Store(r *web.Request) *web.Response {
 type Listing struct {
 	Sort string `json:"sort"`
 	Size int    `json:"size"`
+	// Stage is the stage of the tickets to list.
+	Stage string `json:"stage"`
+}
+
+func (f *Listing) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Stage, rule.In(models.Open, models.Closed)),
+	)
 }
 
 // List reads its filters over their defaults.
 func List(r *web.Request) *web.Response {
-	filters := Listing{Sort: "newest", Size: 20}
+	filters := Listing{Sort: "newest", Size: 20, Stage: "open"}
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}

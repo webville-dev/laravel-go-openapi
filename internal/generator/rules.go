@@ -22,9 +22,12 @@ type fieldRules struct {
 	min, max   *float64
 	multipleOf *float64
 	enum       []any
-	not        []any
-	format     string
-	patterns   []string
+	// enumOf is the named type that In's values are of, as Plan is for
+	// In(PlanFree, PlanPro), or nil when they are of a plain type.
+	enumOf   *types.Named
+	not      []any
+	format   string
+	patterns []string
 	// filled marks a field that can't be empty when it is sent, and
 	// present one that must be sent, empty or not.
 	filled, present bool
@@ -476,7 +479,7 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 		case rulePkg + ".MultipleOf":
 			rules.multipleOf = number(arg(0))
 		case rulePkg + ".In":
-			rules.enum = values(e)
+			rules.enum, rules.enumOf = values(e), typeArgument(info, e)
 		case rulePkg + ".NotIn":
 			rules.not = values(e)
 		case rulePkg + ".Regex":
@@ -712,6 +715,9 @@ var untrimmed = []string{"password", "password_confirmation", "current_password"
 // constrain returns schema with a field's rules applied, as far as JSON
 // Schema can say them. The rest are listed under x-rules.
 func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRules, name string) *spec.Schema {
+	if component := g.enumOf(schema, rules); component != nil {
+		schema = component
+	}
 	out := *schema
 	if schema.Ref != "" {
 		// A reference can't hold keywords of its own in every tool, so the
@@ -967,6 +973,61 @@ func acceptance(accepted bool) string {
 }
 
 // sameValues reports whether two lists hold the same values, in any order.
+// typeArgument returns the named type that a generic rule is called with,
+// as models.Plan is for rule.In(models.PlanFree, models.PlanPro), or nil
+// when it is called with a plain type such as string.
+func typeArgument(info *types.Info, call *ast.CallExpr) *types.Named {
+	fun := ast.Unparen(call.Fun)
+	if index, ok := fun.(*ast.IndexExpr); ok {
+		// The type is written out, as in rule.In[models.Plan](...).
+		fun = index.X
+	}
+	id := identOf(fun)
+	if id == nil {
+		return nil
+	}
+	instance, ok := info.Instances[id]
+	if !ok || instance.TypeArgs.Len() != 1 {
+		return nil
+	}
+	named, _ := types.Unalias(instance.TypeArgs.At(0)).(*types.Named)
+
+	return named
+}
+
+// enumOf returns a reference to the enum that a field's In rule lists in
+// full, for a field of a plain type: a string checked with
+// In(PlanFree, PlanPro, PlanEnterprise) takes a Plan, so it is documented
+// as one, and a client has one type for the value where it would have had
+// two that it can't pass for each other. It is nil for a field that is
+// documented as its own type says.
+//
+// The rule's values have to be of the enum's type. Values that are only
+// equal to a type's, such as In("free", "pro", "enterprise"), may be
+// another list altogether, which is free to change apart from the type.
+func (g *generator) enumOf(schema *spec.Schema, rules *fieldRules) *spec.Schema {
+	if rules.enumOf == nil || rules.enum == nil || schema.Ref != "" {
+		return nil
+	}
+	var all []any
+	for _, c := range g.constants(rules.enumOf) {
+		if value, ok := constValue(c.Val()); ok && !slices.Contains(all, value) {
+			all = append(all, value)
+		}
+	}
+	// A part of the type's values is a list of the field's own.
+	if !sameValues(rules.enum, all) {
+		return nil
+	}
+
+	ref := g.schema(rules.enumOf, request, token.NoPos)
+	if component := g.deref(ref); ref.Ref == "" || component.Type != schema.Type || !sameValues(rules.enum, component.Enum) {
+		return nil
+	}
+
+	return ref
+}
+
 func sameValues(a, b []any) bool {
 	if len(a) != len(b) {
 		return false
