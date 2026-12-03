@@ -594,9 +594,18 @@ table, and walks its body with `go/ast` and `go/types`.
 
 ## Development
 
+The commands are in the `Makefile`; `make help` lists them. They need only
+Go and `make`: the toolchain line in `go.mod` pins the Go version, which
+the `go` command downloads when it is older, and `tools/go.mod` pins
+golangci-lint and govulncheck.
+
 ```sh
-go test ./...                               # unit and golden tests
-go test ./internal/generator -update        # rewrite the golden files
+make test       # unit and golden tests
+make golden     # rewrite the golden files
+make audit      # every check CI runs; run it before pushing
+make tidy       # tidy every module and format the Go files
+make generate   # write the example's document
+make fuzz       # search for new fuzz inputs, FUZZTIME=1m per target
 ```
 
 `internal/generator/testdata/app` is a fixture application; its document
@@ -604,28 +613,7 @@ and warnings are in `testdata/openapi.golden.json` and
 `testdata/warnings.golden.txt`. `testdata/misuse` is a second one whose
 directives are all wrong, with the warnings in `testdata/misuse.golden.txt`.
 The pattern tests need `node` on the `PATH`, and are skipped without it.
-
-CI runs these, in `.github/workflows/ci.yml`. Run them from the root
-before pushing:
-
-```sh
-go mod verify
-go mod tidy -diff
-git ls-files -z '*.go' | xargs -0 gofmt -l   # prints nothing when formatted
-go vet ./...
-go test -race -count=1 -coverpkg=./... ./...
-go tool -modfile=tools/go.mod golangci-lint run ./...
-go tool -modfile=tools/go.mod govulncheck ./...
-```
-
-And from `example/`:
-
-```sh
-go mod tidy -diff
-go vet ./...
-go tool -modfile=../tools/go.mod golangci-lint run ./...
-go run . openapi:generate --check --strict
-```
+The fuzz tests run their seeds with `make test`.
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, a module of
 its own, so that they stay out of the requirements of an application that
@@ -637,9 +625,6 @@ and every package documented, as `.golangci.yml` sets. Upgrade one there:
 cd tools && go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 ```
 
-The fuzz tests run their seeds with `go test`. To search for new inputs:
-
-```sh
-go test ./internal/generator -run '^$' -fuzz '^FuzzECMAPattern$' -fuzztime 1m
-go test ./internal/generator -run '^$' -fuzz '^FuzzSplitMembers$' -fuzztime 1m
-```
+To move to a newer Go, change the toolchain line in `go.mod`,
+`example/go.mod` and `tools/go.mod`; the `go` line is the oldest Go the
+package supports, and stays as low as the code allows.

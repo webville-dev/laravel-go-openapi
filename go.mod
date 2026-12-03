@@ -2,6 +2,8 @@ module github.com/webville-dev/laravel-go-openapi
 
 go 1.27
 
+toolchain go1.27.4
+
 require (
 	go.laravel.com v0.1.0
 	golang.org/x/tools v0.53.0
