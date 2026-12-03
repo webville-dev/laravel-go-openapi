@@ -2,7 +2,6 @@ package generator_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,7 +213,7 @@ process.exit(failed ? 1 : 0)`
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("Node can't compile %s", out)
 	}
-	t.Log(fmt.Sprintf("%d patterns compile", len(patterns)))
+	t.Logf("%d patterns compile", len(patterns))
 }
 
 // A helper is read with what its caller passed it: a constant argument

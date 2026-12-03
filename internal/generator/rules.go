@@ -525,9 +525,9 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 			}
 		case rulePkg + ".StartsWith", rulePkg + ".EndsWith":
 			affixes, ok := texts(e)
-			group, any := alternatives(affixes)
+			group, some := alternatives(affixes)
 			switch {
-			case !ok || !any:
+			case !ok || !some:
 				extra()
 			case ruleKey(info, e) == rulePkg+".StartsWith":
 				matching("^" + group)

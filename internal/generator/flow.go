@@ -238,7 +238,7 @@ func (f *frame) chosen(s *ast.SwitchStmt) (clause *ast.CaseClause, known bool) {
 		}
 		for _, expr := range clause.List {
 			value := f.constant(expr)
-			if value == nil || !comparable(tag, value) {
+			if value == nil || !comparableConstants(tag, value) {
 				return nil, false
 			}
 			if constant.Compare(tag, token.EQL, value) {
@@ -576,7 +576,7 @@ func (f *frame) constant(expr ast.Expr) constant.Value {
 				return constant.MakeBool(!settles)
 			}
 		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-			if x != nil && y != nil && comparable(x, y) && (x.Kind() != constant.Bool || e.Op == token.EQL || e.Op == token.NEQ) {
+			if x != nil && y != nil && comparableConstants(x, y) && (x.Kind() != constant.Bool || e.Op == token.EQL || e.Op == token.NEQ) {
 				return constant.MakeBool(constant.Compare(x, e.Op, y))
 			}
 		}
@@ -585,8 +585,9 @@ func (f *frame) constant(expr ast.Expr) constant.Value {
 	return nil
 }
 
-// comparable reports whether constant.Compare can compare two constants.
-func comparable(x, y constant.Value) bool {
+// comparableConstants reports whether constant.Compare can compare two
+// constants.
+func comparableConstants(x, y constant.Value) bool {
 	numeric := func(v constant.Value) bool { return v.Kind() == constant.Int || v.Kind() == constant.Float }
 
 	return x.Kind() == y.Kind() && x.Kind() != constant.Unknown || numeric(x) && numeric(y)

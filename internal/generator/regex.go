@@ -33,7 +33,7 @@ const (
 func ecmaPattern(pattern string) (string, error) {
 	tree, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return "", errors.New("Go can't parse it")
+		return "", errors.New("it isn't a pattern Go can parse")
 	}
 
 	var out strings.Builder

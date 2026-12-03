@@ -101,9 +101,9 @@ process.exit(failed ? 1 : 0)`
 func TestAPatternWithNoTranslationSaysWhy(t *testing.T) {
 	for source, want := range map[string]string{
 		`(?m)^a$`:        "(?m) anchors a line",
-		`a(?=b)`:         "Go can't parse it",
-		`a++`:            "Go can't parse it",
-		`(a)\1`:          "Go can't parse it",
+		`a(?=b)`:         "it isn't a pattern Go can parse",
+		`a++`:            "it isn't a pattern Go can parse",
+		`(a)\1`:          "it isn't a pattern Go can parse",
 		`^\p{Greek}+$`:   "",
 		`^[\p{Han}\pL]$`: "",
 		`^(?:[\p{Lu}\p{Greek}\p{Cyrillic}\p{Han}\p{Arabic}\p{Hebrew}\p{Thai}\p{Hangul}\p{Devanagari}\p{Latin}]){1,3}\p{Sc}[^\p{Sm}\p{Common}]$`: "",
