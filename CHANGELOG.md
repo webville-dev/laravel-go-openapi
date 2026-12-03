@@ -8,7 +8,7 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
-## v0.1.0 — unreleased
+## v0.1.0 — 2026-12-03
 
 The first release.
 
