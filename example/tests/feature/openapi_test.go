@@ -344,7 +344,7 @@ func TestTheDocumentationServesTheCommittedDocument(t *testing.T) {
 	client := tests.New(t)
 
 	page := client.Get("/docs/api").AssertOK()
-	for _, want := range []string{"https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1", `url: "/docs/openapi.json"`} {
+	for _, want := range []string{"https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1", `data-document="/docs/openapi.json"`} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("the page doesn't contain %s:\n%s", want, page.Body)
 		}
