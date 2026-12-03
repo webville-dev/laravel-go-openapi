@@ -534,6 +534,12 @@ branch.
 
 - **Closure handlers and closure middleware.** The route is listed with
   its path and method only; a closure middleware's errors aren't known.
+- **A generic handler registered with several types.** The route table
+  names `List[Product]` and `List[Order]` alike, as `List[...]`. A handler
+  the application uses with one list of types is documented with them.
+  With several, each type parameter is documented by its constraint, with
+  a warning: register a plain function for each route that calls the
+  handler with its types.
 - **Rules built at run time**: a `[]validation.Rule` assembled in a loop, a
   rule held in a variable, a limit that isn't a constant, and `In` over a
   list that is built or changed at run time (declare the values with

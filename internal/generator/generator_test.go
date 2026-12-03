@@ -49,6 +49,13 @@ var routes = []web.Route{
 	},
 	{URI: "/api/trees", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/trees.Show", JSON: true},
 	{URI: "/api/trees/branches", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/trees.Branches", JSON: true},
+	// The route table has a handler with type parameters without its type
+	// arguments: see routes.Register in the fixture.
+	{URI: "/api/lists", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/generics.List[...]", JSON: true},
+	{URI: "/api/boxes", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/generics.Box[...].Show-fm", JSON: true},
+	{URI: "/api/many/products", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/generics.Many[...]", JSON: true},
+	{URI: "/api/many/orders", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/generics.Many[...]", JSON: true},
+	{URI: "/api/crates/product", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/generics.Crate[...].Show-fm", JSON: true},
 	{URI: "/api/anything", Handler: "fixture/routes.health", JSON: true},
 	{URI: "/api/{fallback...}", Handler: "go.laravel.com.notFound", JSON: true},
 }

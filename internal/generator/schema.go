@@ -350,10 +350,72 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 		return &spec.Schema{}
 
 	case *types.TypeParam:
+		if g.unbound[t] {
+			return g.constraint(t, m, at)
+		}
 		g.warn(at, fmt.Sprintf("the type parameter %s isn't known here: its schema accepts any value", t.Obj().Name()))
 	}
 
 	return &spec.Schema{}
+}
+
+// isUnbound reports whether t is a type parameter of a handler whose type
+// arguments the source doesn't settle, which is already reported: see
+// generator.handlerTypes.
+func (g *generator) isUnbound(t types.Type) bool {
+	param, ok := t.(*types.TypeParam)
+
+	return ok && g.unbound[param]
+}
+
+// constraint returns the schema of a type parameter whose argument isn't
+// known: what its constraint says of every type it could be. A constraint
+// that lists types, as Product | Order does, says that the value is one of
+// them. Any other accepts any value: any and comparable say nothing of
+// the JSON, a method says nothing either, and ~string is also a type that
+// writes its own JSON.
+func (g *generator) constraint(t *types.TypeParam, m mode, at token.Pos) *spec.Schema {
+	var schemas []*spec.Schema
+	for _, term := range listed(t.Constraint()) {
+		schemas = append(schemas, g.schema(term, m, at))
+	}
+	switch len(schemas) {
+	case 0:
+		return &spec.Schema{}
+	case 1:
+		return schemas[0]
+	}
+
+	return g.alternatives(schemas)
+}
+
+// listed returns the types that a constraint lists as the only ones it
+// takes, or nil when it takes others: it lists none, or one of them is
+// written with ~ or is itself a constraint.
+func listed(constraint types.Type) []types.Type {
+	iface, ok := constraint.Underlying().(*types.Interface)
+	if !ok || iface.NumEmbeddeds() != 1 {
+		return nil
+	}
+	union, ok := iface.EmbeddedType(0).(*types.Union)
+	if !ok {
+		if types.IsInterface(iface.EmbeddedType(0)) {
+			return nil
+		}
+
+		return []types.Type{iface.EmbeddedType(0)}
+	}
+
+	var terms []types.Type
+	for i := range union.Len() {
+		term := union.Term(i)
+		if term.Tilde() || types.IsInterface(term.Type()) {
+			return nil
+		}
+		terms = append(terms, term.Type())
+	}
+
+	return terms
 }
 
 // held returns the schema of what a list or a map holds. It is schema,

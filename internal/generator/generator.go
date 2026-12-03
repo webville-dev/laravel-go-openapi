@@ -173,6 +173,13 @@ type generator struct {
 	// docs are the doc comments of fields, types, and constants, by the
 	// position of the name they document.
 	docs map[token.Pos]string
+	// instances are the lists of type arguments that the source uses each
+	// generic function, and each method of a generic type, with as a
+	// value, in the order they are first written. unbound are the type
+	// parameters of the handlers that have no one list, and so are
+	// documented by their constraints.
+	instances map[*types.Func][][]types.Type
+	unbound   map[*types.TypeParam]bool
 	// vars are the package-level variables with an initial value, and
 	// changed are the ones that the application assigns to later.
 	vars    map[*types.Var]varDecl
@@ -269,17 +276,19 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 	routes = slices.DeleteFunc(slices.Clone(routes), func(route web.Route) bool { return !include(route) })
 
 	g := &generator{
-		cfg:     cfg,
-		fset:    token.NewFileSet(),
-		pkgs:    map[string]*packages.Package{},
-		funcs:   map[*types.Func]funcDecl{},
-		docs:    map[token.Pos]string{},
-		vars:    map[*types.Var]varDecl{},
-		changed: map[*types.Var]bool{},
-		schemas: spec.NewMap[*spec.Schema](),
-		names:   map[string]string{},
-		taken:   map[string]string{},
-		rules:   map[*types.TypeName]*typeRules{},
+		cfg:       cfg,
+		fset:      token.NewFileSet(),
+		pkgs:      map[string]*packages.Package{},
+		funcs:     map[*types.Func]funcDecl{},
+		instances: map[*types.Func][][]types.Type{},
+		unbound:   map[*types.TypeParam]bool{},
+		docs:      map[token.Pos]string{},
+		vars:      map[*types.Var]varDecl{},
+		changed:   map[*types.Var]bool{},
+		schemas:   spec.NewMap[*spec.Schema](),
+		names:     map[string]string{},
+		taken:     map[string]string{},
+		rules:     map[*types.TypeName]*typeRules{},
 
 		directives:        map[token.Pos][]*directive{},
 		packageDirectives: map[*packages.Package]map[token.Pos][]*directive{},
@@ -581,6 +590,7 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 
 	g.indexVars(pkg, file)
 	g.indexDirectives(pkg, file)
+	g.indexInstances(pkg, file)
 
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
@@ -612,6 +622,102 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 			}
 		}
 	}
+}
+
+// indexInstances records the type arguments that file uses each generic
+// function with, and each method of a generic type, where it names one as
+// a value: that is how a handler is registered, and the route table then
+// has it without them. A call says nothing of a route, and a function
+// that calls a generic handler is documented with the types it calls it
+// with. A use with another function's type parameters, as List[T] inside
+// a generic helper, names no types and is left out.
+func (g *generator) indexInstances(pkg *packages.Package, file *ast.File) {
+	info := pkg.TypesInfo
+	called := map[ast.Node]bool{}
+	record := func(fn *types.Func, args *types.TypeList) {
+		list := make([]types.Type, args.Len())
+		for i := range list {
+			list[i] = args.At(i)
+		}
+		if len(list) == 0 || slices.ContainsFunc(list, parameterized) {
+			return
+		}
+		same := func(known []types.Type) bool { return slices.EqualFunc(known, list, types.Identical) }
+		if !slices.ContainsFunc(g.instances[fn.Origin()], same) {
+			g.instances[fn.Origin()] = append(g.instances[fn.Origin()], list)
+		}
+	}
+
+	// A call is visited before the function it calls.
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.CallExpr:
+			if id := calleeIdent(node); id != nil {
+				called[id] = true
+			}
+			called[ast.Unparen(node.Fun)] = true
+		case *ast.Ident:
+			instance, generic := info.Instances[node]
+			if fn, ok := info.Uses[node].(*types.Func); ok && generic && !called[node] {
+				record(fn, instance.TypeArgs)
+			}
+		case *ast.SelectorExpr:
+			selection := info.Selections[node]
+			if selection == nil || selection.Kind() != types.MethodVal || called[node] {
+				break
+			}
+			if method, ok := selection.Obj().(*types.Func); ok {
+				record(method, receiverArgs(method))
+			}
+		}
+
+		return true
+	})
+}
+
+// receiverArgs returns the type arguments of the generic type that method
+// is selected from, as Product is of Box[Product]{}.Show. It is nil for a
+// function, and for a method of a type that has none.
+func receiverArgs(method *types.Func) *types.TypeList {
+	recv := method.Signature().Recv()
+	if recv == nil {
+		return nil
+	}
+	t := types.Unalias(recv.Type())
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem())
+	}
+	named, ok := t.(*types.Named)
+	if !ok {
+		return nil
+	}
+
+	return named.TypeArgs()
+}
+
+// parameterized reports whether t is a type parameter or is made of one,
+// as []T and Page[T] are.
+func parameterized(t types.Type) bool {
+	switch t := types.Unalias(t).(type) {
+	case *types.TypeParam:
+		return true
+	case *types.Pointer:
+		return parameterized(t.Elem())
+	case *types.Slice:
+		return parameterized(t.Elem())
+	case *types.Array:
+		return parameterized(t.Elem())
+	case *types.Map:
+		return parameterized(t.Key()) || parameterized(t.Elem())
+	case *types.Named:
+		for i := range t.TypeArgs().Len() {
+			if parameterized(t.TypeArgs().At(i)) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // indexFields records the doc comment of each field of st, or the comment
@@ -722,6 +828,10 @@ func splitHandler(handler string) (pkg, symbol string) {
 // the position of the function that declares the closure.
 func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, why string) {
 	path, symbol := splitHandler(route.Handler)
+	// The declaration has the name without the type arguments, which the
+	// route table writes as [...]: List[...], Box[...].Show, and
+	// List[...].func1 for a closure in List.
+	symbol = typeArguments.ReplaceAllString(symbol, "")
 	pkg := g.pkgs[path]
 	if m := closure.FindStringSubmatch(symbol); m != nil {
 		if pkg != nil {
@@ -738,9 +848,6 @@ func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, wh
 
 	receiver, method, isMethod := strings.Cut(symbol, ".")
 	receiver = strings.Trim(receiver, "(*)")
-	if bracket := strings.Index(receiver, "["); bracket >= 0 {
-		receiver = receiver[:bracket]
-	}
 	obj := pkg.Types.Scope().Lookup(receiver)
 	if !isMethod {
 		if fn, ok := obj.(*types.Func); ok {
@@ -837,11 +944,97 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	}
 
 	b.declared = g.declaredResponses(own)
+	b.typeArgs = g.handlerTypes(fn, decl.pkg.Name+"."+bareSymbol(symbol))
 	b.walk(decl, nil, nil, 0)
 	b.declare(b.declared)
 	b.finish(true)
 
 	return b.op
+}
+
+// handlerTypes returns the type arguments of a handler that has type
+// parameters, for the walk to read its body with. The route table has
+// none of them, so they are the ones the application's source uses the
+// handler with, when it uses it with one list of them and no other.
+//
+// With several lists, or none that the source shows, nothing says which a
+// route has: the same handler answers each of its routes, and the call
+// that registered one isn't in the route table to match it by. The type
+// parameters are then left for their constraints to document, which is
+// reported once, at the handler, with what was found.
+func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypeParam]types.Type {
+	sig := fn.Signature()
+	params := sig.TypeParams()
+	if sig.Recv() != nil {
+		params = sig.RecvTypeParams()
+	}
+	if params.Len() == 0 {
+		return nil
+	}
+
+	uses := g.instances[fn]
+	if len(uses) == 1 && len(uses[0]) == params.Len() {
+		args := map[*types.TypeParam]types.Type{}
+		for i, arg := range uses[0] {
+			args[params.At(i)] = arg
+		}
+
+		return args
+	}
+
+	var names []string
+	for i := range params.Len() {
+		g.unbound[params.At(i)] = true
+		names = append(names, params.At(i).Obj().Name())
+	}
+	found := "the application's source never uses it with its type arguments"
+	if len(uses) > 0 {
+		var written []string
+		for _, args := range uses {
+			list := make([]string, len(args))
+			for i, arg := range args {
+				list[i] = typeName(arg)
+			}
+			// The arguments go where the source writes them, after the
+			// function's name or the receiver's.
+			owner, method, _ := strings.Cut(name[strings.Index(name, ".")+1:], ".")
+			one := fmt.Sprintf("%s[%s]", owner, strings.Join(list, ", "))
+			if method != "" {
+				one += "." + method
+			}
+			written = append(written, one)
+		}
+		found = fmt.Sprintf("the application uses it as %s: the route table doesn't say which this route has", series(written))
+	}
+	documented := "is documented by its constraint"
+	if len(names) > 1 {
+		documented = "are documented by their constraints"
+	}
+	g.warn(fn.Pos(), fmt.Sprintf("the handler %s has type parameters, and %s, so %s %s. Call it from a plain function for each route to document its types",
+		name, found, series(names), documented))
+
+	return nil
+}
+
+// series writes a list as a sentence does: "A", "A and B", "A, B, and C".
+func series(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " and " + items[1]
+	}
+
+	return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
+}
+
+// bareSymbol returns a handler's symbol as the source names it: without
+// the type arguments, and without the parentheses and the star of a
+// pointer receiver, so (*Box[...]).Open is Box.Open.
+func bareSymbol(symbol string) string {
+	return strings.NewReplacer("(", "", ")", "", "*", "").Replace(typeArguments.ReplaceAllString(symbol, ""))
 }
 
 // undocumented records that the operation being built has no summary.
@@ -864,10 +1057,10 @@ func (g *generator) undocumented(pos token.Pos, handler string) {
 // type parameters is named without them: the route table has List[...]
 // and Box[...].Show, which are "posts.list" and "posts.box.show".
 func operationID(pkgPath, symbol string) string {
+	symbol = bareSymbol(symbol)
 	if pkgPath == "" || closure.MatchString(symbol) {
 		return ""
 	}
-	symbol = strings.NewReplacer("(", "", ")", "", "*", "").Replace(typeArguments.ReplaceAllString(symbol, ""))
 	parts := []string{pkgPath[strings.LastIndex(pkgPath, "/")+1:]}
 	for part := range strings.SplitSeq(symbol, ".") {
 		// A symbol the runtime spells some other way may leave a segment

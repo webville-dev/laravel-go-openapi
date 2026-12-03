@@ -8,6 +8,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"net/http"
 	"path"
 	"regexp"
@@ -51,6 +52,9 @@ type builder struct {
 	// page is the handler's r.Page call, which becomes a page or cursor
 	// parameter once the responses say which.
 	page *paging
+	// typeArgs are the handler's type arguments, when it has type
+	// parameters and the source says which types they are.
+	typeArgs map[*types.TypeParam]types.Type
 	// following are the functions being walked, so recursion ends.
 	following []*types.Func
 	// errorsOnly is set while a middleware is walked: the request it reads
@@ -172,6 +176,8 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 	}
 	if call != nil {
 		b.bind(f, fn, call, caller)
+	} else {
+		maps.Copy(f.typeArgs, b.typeArgs)
 	}
 	f.collect()
 
@@ -193,6 +199,25 @@ func (b *builder) bind(f *frame, fn *types.Func, call *ast.CallExpr, caller *fra
 		if instance, ok := caller.info().Instances[id]; ok && sig.TypeParams() != nil {
 			for i := range sig.TypeParams().Len() {
 				f.typeArgs[sig.TypeParams().At(i)] = caller.resolve(instance.TypeArgs.At(i))
+			}
+		}
+	}
+
+	// A method of a generic type has the type's parameters, and the type
+	// arguments are those of the value it is called on: Product, for
+	// Box[Product]{}.Show(r).
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || sig.RecvTypeParams().Len() == 0 {
+		return
+	}
+	selection := caller.info().Selections[sel]
+	if selection == nil {
+		return
+	}
+	if method, ok := selection.Obj().(*types.Func); ok {
+		if args := receiverArgs(method); args.Len() == sig.RecvTypeParams().Len() {
+			for i := range args.Len() {
+				f.typeArgs[sig.RecvTypeParams().At(i)] = caller.resolve(args.At(i))
 			}
 		}
 	}
@@ -742,7 +767,7 @@ func (b *builder) body(t types.Type, at token.Pos, validated bool) {
 		return
 	}
 
-	if _, ok := t.Underlying().(*types.Struct); !ok {
+	if _, ok := t.Underlying().(*types.Struct); !ok && !b.g.isUnbound(t) {
 		b.g.warn(at, fmt.Sprintf("the request body is read into %s, which isn't a struct: its schema accepts any value", typeName(t)))
 	}
 	if validated && hasMethod(t, "Authorize") {
@@ -783,7 +808,10 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 	}
 	st, ok := t.Underlying().(*types.Struct)
 	if !ok {
-		b.g.warn(at, fmt.Sprintf("the query string is read into %s, which isn't a struct: its parameters aren't documented", typeName(t)))
+		if !b.g.isUnbound(t) {
+			b.g.warn(at, fmt.Sprintf("the query string is read into %s, which isn't a struct: its parameters aren't documented", typeName(t)))
+		}
+
 		return
 	}
 	if hasMethod(t, "Authorize") {

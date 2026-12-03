@@ -15,6 +15,10 @@
       "description": "The documents attached to a ticket."
     },
     {
+      "name": "Generics",
+      "description": "Has handlers with type parameters. The route table names one without its type arguments, as List[...], so which types a route's handler has is read from where the application uses it: see Register in the routes package."
+    },
+    {
       "name": "Health"
     },
     {
@@ -813,6 +817,117 @@
           }
         }
       }
+    },
+    "/api/lists": {
+      "get": {
+        "operationId": "generics.list",
+        "summary": "Answers with a list of any one type",
+        "description": "The application uses it with one.",
+        "tags": [
+          "Generics"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/boxes": {
+      "get": {
+        "operationId": "generics.box.show",
+        "summary": "Answers with the box's value",
+        "tags": [
+          "Generics"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/many/products": {
+      "get": {
+        "operationId": "generics.many",
+        "summary": "Answers with a list of any one type",
+        "description": "The application uses it with two.",
+        "tags": [
+          "Generics"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/many/orders": {
+      "get": {
+        "operationId": "generics.many.get",
+        "summary": "Answers with a list of any one type",
+        "description": "The application uses it with two.",
+        "tags": [
+          "Generics"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/crates/product": {
+      "get": {
+        "operationId": "generics.crate.show",
+        "summary": "Answers with the crate's value",
+        "tags": [
+          "Generics"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -951,6 +1066,23 @@
           "Low",
           "Normal",
           "High"
+        ]
+      },
+      "Product": {
+        "description": "Something for sale.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ]
       },
       "Range": {
