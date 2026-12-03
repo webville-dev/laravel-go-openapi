@@ -50,6 +50,11 @@ vuln:
 test:
 	go test -count=1 ./...
 
+## test/example: run the example's tests, which check the document against the running API
+.PHONY: test/example
+test/example:
+	cd example && go test -count=1 ./...
+
 ## test/cover: run the tests and open a coverage report
 .PHONY: test/cover
 test/cover:

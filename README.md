@@ -597,12 +597,13 @@ the `go` command downloads when it is older, and `tools/go.mod` pins
 golangci-lint and govulncheck.
 
 ```sh
-make test       # unit and golden tests
-make golden     # rewrite the golden files
-make audit      # every check CI runs; run it before pushing
-make tidy       # tidy every module and format the Go files
-make generate   # write the example's document
-make fuzz       # search for new fuzz inputs, FUZZTIME=1m per target
+make test         # unit and golden tests
+make test/example # the example's tests, against its running API
+make golden       # rewrite the golden files
+make audit        # every check CI runs; run it before pushing
+make tidy         # tidy every module and format the Go files
+make generate     # write the example's document
+make fuzz         # search for new fuzz inputs, FUZZTIME=1m per target
 ```
 
 `internal/generator/testdata/app` is a fixture application; its document

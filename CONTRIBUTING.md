@@ -333,8 +333,8 @@ four golden files pin the whole document and every warning.
   seeds run in `make test`. Run `make fuzz` after touching either, and add
   any input it finds as a seed.
 - **The example** has its own tests on in-memory SQLite, so they need no
-  services; run them with `go test ./...` in `example/` after changing it.
-  CI doesn't run them. Its committed `docs/openapi.json` is checked by
+  services; run them with `make test/example` after changing the example,
+  and before a release. CI doesn't run them. Its committed `docs/openapi.json` is checked by
   `openapi:generate --check --strict` in `make audit/example`; after a change
   that alters it, run `make generate` and commit the result.
 
@@ -387,15 +387,18 @@ become a warning.
 ### Releasing
 
 1. CI is green on the commit.
-2. The CHANGELOG section has the version and date.
-3. From v0.2.0, `gorelease` against the previous tag agrees with the version
+2. `make test/example` passes. It validates the example's document as
+   OpenAPI 3.1 and checks it against the API's real responses, which
+   `--check` doesn't.
+3. The CHANGELOG section has the version and date.
+4. From v0.2.0, `gorelease` against the previous tag agrees with the version
    number, and the document diffs are reviewed on their own.
-4. Tag the root module, annotated, as `vX.Y.Z`. The nested modules are never
+5. Tag the root module, annotated, as `vX.Y.Z`. The nested modules are never
    tagged.
-5. Fetch the version through the public proxy from a fresh module to confirm
+6. Fetch the version through the public proxy from a fresh module to confirm
    it resolves and builds, and check the module zip holds only what should
    ship.
-6. Publish a GitHub release with the CHANGELOG section.
+7. Publish a GitHub release with the CHANGELOG section.
 
 A tag is permanent, and so is the README that pkg.go.dev shows for it. A bad
 release is fixed with a `retract` directive in a higher version. Tags are
