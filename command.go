@@ -59,6 +59,9 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	for _, warning := range warnings {
 		c.Warn(warning)
 	}
+	for _, note := range report.notes {
+		c.Warn(note)
+	}
 	// The count goes to standard error, so that --stdout prints the
 	// document alone.
 	if missing := report.Operations - report.Summarized; missing > 0 {

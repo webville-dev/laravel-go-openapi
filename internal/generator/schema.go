@@ -471,8 +471,15 @@ func enumNames(typeName string, constants []string) []string {
 	return names
 }
 
-// name reserves a component name for the type stored under key. Two types
-// of the same name in different packages get their package's name too.
+// name reserves a component name for the type stored under key, which is
+// the type's name when no other type has it.
+//
+// A type that is both read and written has two schemas, since a request's
+// required fields aren't a response's: the request's is named Input when
+// the response's has the name. Two types of the same name in different
+// packages are a clash, which is reported: the first keeps the name, and
+// the next has its package's name in front, as TeammembersChangeRole, then
+// as much of its package's path as tells it apart, then a number.
 func (g *generator) name(key string, t *types.Named) string {
 	base := t.Obj().Name()
 	if args := t.TypeArgs(); args != nil {
@@ -493,26 +500,79 @@ func (g *generator) name(key string, t *types.Named) string {
 		}
 	}
 
-	candidates := []string{base}
-	if strings.HasPrefix(key, "request:") {
-		// A type that is both read and written has two schemas, since a
-		// request's required fields aren't a response's.
-		candidates = append(candidates, base+"Input")
-	}
-	if pkg := t.Obj().Pkg(); pkg != nil {
-		candidates = append(candidates, exportedName(pkg.Name())+base)
-	}
-	for i := 2; ; i++ {
-		for _, candidate := range candidates {
-			if _, taken := g.taken[candidate]; !taken {
-				g.taken[candidate] = key
-				g.names[key] = candidate
-
-				return candidate
+	mode, id, _ := strings.Cut(key, ":")
+	free := func(candidate string) (string, bool) {
+		holder, taken := g.taken[candidate]
+		if !taken {
+			return candidate, true
+		}
+		if _, held, _ := strings.Cut(holder, ":"); held == id && mode == "request" {
+			if _, taken := g.taken[candidate+"Input"]; !taken {
+				return candidate + "Input", true
 			}
 		}
-		candidates = []string{fmt.Sprintf("%s%d", base, i)}
+
+		return "", false
 	}
+	take := func(name string) string {
+		g.taken[name], g.names[key] = key, name
+
+		return name
+	}
+	if name, ok := free(base); ok {
+		return take(name)
+	}
+
+	holder := g.taken[base]
+	_, held, typed := strings.Cut(holder, ":")
+	fallback := func(name string) string {
+		switch {
+		case !typed:
+			g.note(t.Obj().Pos(), fmt.Sprintf("%s is documented as %s, as the document has a %s of its own: rename the type to choose its name", id, name, base))
+		case held != id:
+			g.note(t.Obj().Pos(), fmt.Sprintf("%s is documented as %s, as %s is already %s: rename one of the types to choose their names", id, name, held, base))
+		}
+
+		return take(name)
+	}
+
+	if pkg := t.Obj().Pkg(); pkg != nil {
+		segments := strings.Split(pkg.Path(), "/")
+		segments[len(segments)-1] = pkg.Name()
+		for i := len(segments) - 1; i >= 0; i-- {
+			if name, ok := free(pascal(strings.Join(segments[i:], "/")) + base); ok {
+				return fallback(name)
+			}
+		}
+	}
+	for i := 2; ; i++ {
+		if name, ok := free(fmt.Sprintf("%s%d", base, i)); ok {
+			return fallback(name)
+		}
+	}
+}
+
+// pascal writes a package's name or path as the start of a component's
+// name: each word begins with a capital, and what was between the words is
+// left out, so "team_members" is "TeamMembers" and "admin/members" is
+// "AdminMembers". A package's name written as one word stays one word.
+func pascal(name string) string {
+	var out strings.Builder
+	upper := true
+	for _, r := range name {
+		switch {
+		case r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
+			if upper && r >= 'a' && r <= 'z' {
+				r -= 'a' - 'A'
+			}
+			out.WriteRune(r)
+			upper = false
+		default:
+			upper = true
+		}
+	}
+
+	return out.String()
 }
 
 // exportedName turns a type's name into part of a component's name, so

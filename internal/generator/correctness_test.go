@@ -1,7 +1,10 @@
 package generator_test
 
 import (
+	"path/filepath"
 	"testing"
+
+	"go.laravel.com/web"
 
 	"github.com/webville-dev/laravel-go-openapi/internal/generator"
 )
@@ -71,4 +74,46 @@ func TestATypedMapLiteralDocumentsItsKeys(t *testing.T) {
 		"required":   []string{"email"},
 		"type":       "object",
 	})
+}
+
+// Two types of one name in different packages can't share a component.
+// The second is named with its package, and the clash is reported.
+func TestATypeWhoseNameIsTakenIsNamedWithItsPackage(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		post("/api/members/{member}/role", "fixture/handlers/members.Update"),
+		post("/api/teams/{team}/members/{member}/role", "fixture/handlers/teammembers.Update"),
+		get("/api/members/{member}/profile", "fixture/handlers/members.Show"),
+		post("/api/members/{member}/profile", "fixture/handlers/members.Edit"),
+	)
+
+	body := func(path string) any {
+		return doc.at("paths", path, "post", "requestBody", "content", "application/json", "schema", "$ref")
+	}
+	equal(t, "the organization's form", body("/api/members/{member}/role"), "#/components/schemas/ChangeRole")
+	equal(t, "the team's form", body("/api/teams/{team}/members/{member}/role"), "#/components/schemas/TeammembersChangeRole")
+	equal(t, "the organization's roles", doc.schema("ChangeRole", "properties", "role", "enum"), []string{"owner", "member"})
+	equal(t, "the team's roles", doc.schema("TeammembersChangeRole", "properties", "role", "enum"), []string{"lead", "member"})
+	equal(t, "ChangeRoleInput", doc.schema("ChangeRoleInput"), nil)
+
+	// One type that is both written and read is no clash: what it requires
+	// of a request isn't what a response holds.
+	equal(t, "the profile's form", body("/api/members/{member}/profile"), "#/components/schemas/ProfileInput")
+	if doc.schema("Profile") == nil {
+		t.Error("the response's Profile has no component")
+	}
+
+	doc.wantWarnings("fixture/handlers/teammembers.ChangeRole is documented as TeammembersChangeRole, as fixture/handlers/members.ChangeRole is already ChangeRole: rename one of the types to choose their names")
+
+	// The document says all the code does, so --strict lets the clash pass.
+	dir, _ := filepath.Abs("testdata/app")
+	result, err := generator.Generate(generator.Config{Dir: dir}, []web.Route{
+		post("/api/members/{member}/role", "fixture/handlers/members.Update"),
+		post("/api/teams/{team}/members/{member}/role", "fixture/handlers/teammembers.Update"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) != 1 || !result.Warnings[0].Advisory {
+		t.Errorf("the warnings are %+v, want the one clash, marked advisory", result.Warnings)
+	}
 }

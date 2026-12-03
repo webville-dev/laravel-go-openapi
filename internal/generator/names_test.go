@@ -28,3 +28,13 @@ func TestEnumNamesLeaveOffTheTypesName(t *testing.T) {
 		}
 	}
 }
+
+func TestAPackagesNameIsCasedAsATypes(t *testing.T) {
+	for name, want := range map[string]string{
+		"teammembers": "Teammembers", "team_members": "TeamMembers", "v2": "V2", "admin/members": "AdminMembers",
+	} {
+		if got := pascal(name); got != want {
+			t.Errorf("%s is cased as %s, want %s", name, got, want)
+		}
+	}
+}

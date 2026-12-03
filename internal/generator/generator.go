@@ -78,6 +78,10 @@ type Warning struct {
 	Pos string
 	// Message says what couldn't be read and what the document has instead.
 	Message string
+	// Advisory marks a warning about a choice the generator made, such as
+	// the name of a component whose own name was taken. The document says
+	// all the code does, so --strict lets it pass.
+	Advisory bool
 }
 
 func (w Warning) String() string {
@@ -421,6 +425,17 @@ func packageDocKey(pkg *packages.Package) token.Pos {
 
 func (g *generator) warn(pos token.Pos, message string) {
 	w := Warning{Route: g.route, Pos: g.position(pos), Message: message}
+	if g.warned[w] {
+		return
+	}
+	g.warned[w] = true
+	g.warnings = append(g.warnings, w)
+}
+
+// note reports a choice the generator made that the author may want to
+// make themselves. Unlike a warning, it leaves nothing out of the document.
+func (g *generator) note(pos token.Pos, message string) {
+	w := Warning{Route: g.route, Pos: g.position(pos), Message: message, Advisory: true}
 	if g.warned[w] {
 		return
 	}

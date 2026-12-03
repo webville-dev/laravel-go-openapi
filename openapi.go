@@ -216,6 +216,11 @@ type Report struct {
 	// Undocumented lists the handlers without a summary, each with its
 	// position and the operations it handles.
 	Undocumented []string
+
+	// notes are the choices the generator made that the author may want to
+	// make themselves, such as the name of a component whose own name was
+	// taken. The command prints them, and --strict lets them pass.
+	notes []string
 }
 
 // Report reads the application's source in dir, as [Package.Generate]
@@ -245,6 +250,10 @@ func (p *Package) Report(dir string) (*Report, error) {
 
 	report := &Report{Operations: result.Coverage.Operations, Summarized: result.Coverage.Summarized}
 	for _, warning := range result.Warnings {
+		if warning.Advisory {
+			report.notes = append(report.notes, warning.String())
+			continue
+		}
 		report.Warnings = append(report.Warnings, warning.String())
 	}
 	for _, handler := range result.Coverage.Undocumented {

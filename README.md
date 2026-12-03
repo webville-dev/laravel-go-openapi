@@ -248,7 +248,7 @@ and reported.
 
 | Go | Schema |
 | --- | --- |
-| Struct | A named component, with fields by their `json` tags; embedded structs flattened |
+| Struct | A named component, with fields by their `json` tags; embedded structs flattened. See [Component names](#component-names) |
 | `time.Time` | `string`, `format: date-time` |
 | `date.Date` | `string`, `format: date` |
 | `numeric.Decimal` | `string`, `format: decimal` |
@@ -259,6 +259,28 @@ and reported.
 
 Operations are named after the route's name, or else its handler, and
 tagged by the handler's package.
+
+### Component names
+
+A component is named after its type: `Post`, or `EnvelopePostList` for an
+`Envelope[[]Post]`. A type that is both read and written has two
+components, since what a request requires isn't what a response holds:
+`Post`, and `PostInput` for the request.
+
+Two types of one name in different packages can't share a component. The
+first to be documented keeps the name, and the next has its package's name
+in front: `teammembers.ChangeRole` is `TeammembersChangeRole`, and a
+package named `team_members` would give `TeamMembersChangeRole`. If that is
+taken too, more of the package's path goes in front, and then a number. The
+command reports each clash, since a renamed type is the way to choose the
+names:
+
+```
+handlers/teammembers/teammembers.go:11: POST /api/teams/{team}/role: app/handlers/teammembers.ChangeRole is documented as TeammembersChangeRole, as app/handlers/members.ChangeRole is already ChangeRole: rename one of the types to choose their names
+```
+
+The document is complete either way, so this report doesn't fail
+`--strict`.
 
 ### Tags
 
