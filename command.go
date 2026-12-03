@@ -3,6 +3,7 @@ package openapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -158,12 +159,56 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("openapi: creating the directory of %s: %w", shown, err)
 	}
-	if err := os.WriteFile(path, document, 0o644); err != nil {
+	if err := replaceFile(path, document); err != nil {
 		return fmt.Errorf("openapi: writing %s: %w", shown, err)
 	}
 	c.Successf("Wrote %s.", shown)
 
 	return nil
+}
+
+// replaceFile makes content the whole of the file at path, in one step:
+// it writes a file beside it and renames that over it. A write that fails
+// leaves the file that was there, where writing in place would have
+// emptied it first, and a request for the document never reads half of
+// one.
+//
+// The file keeps its mode, and a new one is 0644 less the umask. A path
+// that is a link stays one, and the file it points to is replaced.
+func replaceFile(path string, content []byte) (err error) {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	previous, statErr := os.Stat(path)
+
+	// The name is one that nothing else has, and it starts with a dot, so
+	// that a file left by a run that was killed isn't taken for a
+	// document.
+	beside := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+rand.Text()+".tmp")
+	file, err := os.OpenFile(beside, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(beside)
+		}
+	}()
+
+	if statErr == nil {
+		if err := file.Chmod(previous.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	if _, err := file.Write(content); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(beside, path)
 }
 
 // refusal returns the error of a run that did its work and found the

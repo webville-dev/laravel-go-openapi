@@ -3,6 +3,7 @@ package openapi_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -170,6 +171,66 @@ func TestAFailureToReadOrWriteTheFileSaysWhatWasBeingDone(t *testing.T) {
 		client.Command("openapi:generate").AssertExitCode(1).
 			AssertErrorOutputContains("openapi: writing docs/openapi.json: ")
 	})
+}
+
+// The document is replaced in one step, so a write that fails leaves the
+// one that was there, whole. The directory is read-only here, which stops
+// the new file being made beside the old one.
+func TestAFailedWriteLeavesTheDocumentThatWasThere(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a read-only directory stops nothing on Windows, or for root")
+	}
+	client, root := shop(t)
+	docs := filepath.Join(root, "docs")
+	const previous = "{\"from\": \"the last run\"}\n"
+	write(t, filepath.Join(docs, "openapi.json"), previous)
+	if err := os.Chmod(docs, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	// The test's directory can't be removed until this one can be written
+	// to again.
+	t.Cleanup(func() { _ = os.Chmod(docs, 0o755) })
+
+	client.Command("openapi:generate").AssertExitCode(1).
+		AssertErrorOutputContains("openapi: writing docs/openapi.json: ")
+	if after, _ := os.ReadFile(filepath.Join(docs, "openapi.json")); string(after) != previous {
+		t.Errorf("the failed write left the document as:\n%s", after)
+	}
+}
+
+// Replacing the file keeps what the file was: its mode, and the link that
+// the path is when the document is kept somewhere else.
+func TestReplacingTheDocumentKeepsItsModeAndItsLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has neither the mode nor, without a privilege, the link")
+	}
+	client, root := shop(t)
+	kept := filepath.Join(root, "storage/api.json")
+	write(t, kept, "{}\n")
+	if err := os.Chmod(kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kept, filepath.Join(root, "docs/openapi.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("openapi:generate").AssertSuccessful()
+	written, err := os.ReadFile(kept)
+	if err != nil || !strings.Contains(string(written), `"title": "Shop"`) {
+		t.Errorf("the file the link points to is %q, with the error %v", written, err)
+	}
+	if info, err := os.Stat(kept); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file's mode is %v, with the error %v, want 0600", info.Mode().Perm(), err)
+	}
+	if info, err := os.Lstat(filepath.Join(root, "docs/openapi.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the path is no longer a link: %v, with the error %v", info.Mode(), err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(root, "storage")); len(entries) != 1 {
+		t.Errorf("the directory holds %d files, want the document alone", len(entries))
+	}
 }
 
 // --undocumented is a report on the source: it lists the handlers without
