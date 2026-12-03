@@ -41,7 +41,12 @@ import "embed"
 var Files embed.FS
 ```
 
-List the package in `bootstrap/app.go`:
+List the package in `bootstrap/app.go`. The package is named `openapi`,
+which the import path doesn't end in, so name the import:
+
+```go
+import openapi "github.com/webville-dev/laravel-go-openapi"
+```
 
 ```go
 Packages: []laravel.Package{

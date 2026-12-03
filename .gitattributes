@@ -1,0 +1,9 @@
+# The tests compare these byte for byte, so keep LF on every checkout.
+*.golden.json             text eol=lf
+*.golden.txt              text eol=lf
+example/docs/openapi.json text eol=lf
+
+# Written by tools; collapsed in GitHub diffs and left out of language stats.
+internal/generator/testdata/*.golden.* linguist-generated
+example/docs/openapi.json              linguist-generated
+example/package-lock.json              linguist-generated

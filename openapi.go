@@ -8,6 +8,8 @@
 //
 // List the package in the application's packages:
 //
+//	import openapi "github.com/webville-dev/laravel-go-openapi"
+//
 //	laravel.Options{
 //		Packages: []laravel.Package{openapi.New(openapi.Options{Spec: docs.Files})},
 //	}
