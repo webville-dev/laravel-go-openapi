@@ -978,9 +978,7 @@
             "description": "The customer's own code for the ticket.",
             "type": "string",
             "format": "uuid",
-            "x-rules": [
-              "starts_with:a,b"
-            ]
+            "pattern": "^[ab]"
           },
           "priority": {
             "type": "integer",

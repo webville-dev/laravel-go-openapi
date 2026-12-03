@@ -143,6 +143,9 @@ type Schema struct {
 	// out, so a null default can't be written.
 	Default any `json:"default,omitempty"`
 
+	// ContentEncoding says how a string holds binary data, such as base64.
+	ContentEncoding string `json:"contentEncoding,omitempty"`
+
 	Pattern   string `json:"pattern,omitempty"`
 	MinLength *int   `json:"minLength,omitempty"`
 	MaxLength *int   `json:"maxLength,omitempty"`
@@ -159,8 +162,10 @@ type Schema struct {
 	Properties           *Map[*Schema] `json:"properties,omitempty"`
 	Required             []string      `json:"required,omitempty"`
 	AdditionalProperties *Schema       `json:"additionalProperties,omitempty"`
-	MinProperties        *int          `json:"minProperties,omitempty"`
-	MaxProperties        *int          `json:"maxProperties,omitempty"`
+	// PropertyNames is the schema that every key of an object matches.
+	PropertyNames *Schema `json:"propertyNames,omitempty"`
+	MinProperties *int    `json:"minProperties,omitempty"`
+	MaxProperties *int    `json:"maxProperties,omitempty"`
 
 	AllOf []*Schema `json:"allOf,omitempty"`
 	AnyOf []*Schema `json:"anyOf,omitempty"`

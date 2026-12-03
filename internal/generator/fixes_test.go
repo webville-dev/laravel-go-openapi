@@ -463,6 +463,7 @@ func TestOptionalQueryParametersAreMarkedLenient(t *testing.T) {
 var fixes = []web.Route{
 	post("/api/teams", "fixture/handlers/patterns.Store"),
 	get("/api/verify/{id}/{hash}", "fixture/handlers/links.Verify"),
+	post("/api/devices", "fixture/handlers/formats.Store"),
 }
 
 // The values a struct holds before the query string is read into it are

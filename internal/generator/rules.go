@@ -6,6 +6,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +25,17 @@ type fieldRules struct {
 	not        []any
 	format     string
 	patterns   []string
+	// filled marks a field that can't be empty when it is sent, and
+	// present one that must be sent, empty or not.
+	filled, present bool
+	// accepted is true for a field that must be accepted, such as a
+	// checkbox, and false for one that must be declined.
+	accepted *bool
+	// text are the rules that a string's schema can say, in the order they
+	// are written.
+	text []textRule
+	// requiredKeys and allowedKeys are the keys a map must and may have.
+	requiredKeys, allowedKeys []string
 	// each holds the rules inside rule.Each, for a list's items.
 	each     *fieldRules
 	distinct bool
@@ -36,6 +48,37 @@ type fieldRules struct {
 	// directive on the field can answer. They are reported once, where the
 	// field is first documented.
 	unread []unread
+}
+
+// textRule is a rule about text that has a keyword in JSON Schema: a
+// format, a pattern, or an encoding. It is listed by name in x-rules where
+// the keyword can't be written: on a field that isn't text, beside another
+// format, or beside another pattern, since two patterns need an allOf that
+// client generators such as orval can't read.
+type textRule struct {
+	name                      string
+	format, pattern, encoding string
+}
+
+// namedPatterns are the patterns of Laravel's rules that are regular
+// expressions, in Go's syntax as go.laravel.com/validation/rule declares
+// them, and of ASCII, which it checks in code.
+// TestNamedRulesMatchLaravels checks each against the rule itself.
+var namedPatterns = map[string]string{
+	"ULID":      `^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`,
+	"HexColor":  `(?i)^#(?:(?:[0-9a-f]{3}){1,2}|(?:[0-9a-f]{4}){1,2})\n?$`,
+	"Alpha":     `^[\pL\pM]+$`,
+	"AlphaNum":  `^[\pL\pM\pN]+$`,
+	"AlphaDash": `^[\pL\pM\pN_-]+$`,
+	"ASCII":     `^[\x00-\x7F]*$`,
+}
+
+// namedFormats are the rules that a format says.
+var namedFormats = map[string]string{
+	"IPv4":     "ipv4",
+	"IPv6":     "ipv6",
+	"Date":     "date",
+	"DateTime": "date-time",
 }
 
 type unread struct {
@@ -283,6 +326,55 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 		return distinct
 	}
 
+	// matching records a rule that text match the Go pattern source.
+	matching := func(source string) {
+		pattern, err := ecmaPattern(source)
+		if err != nil {
+			extra()
+			return
+		}
+		rules.text = append(rules.text, textRule{name: g.ruleName(info, expr), pattern: pattern})
+	}
+	// counts returns a rule's arguments when all are constant whole
+	// numbers of at least zero.
+	counts := func(call *ast.CallExpr) ([]int64, bool) {
+		var out []int64
+		for _, arg := range call.Args {
+			n, ok := constInt(info, arg)
+			if !ok || n < 0 || call.Ellipsis.IsValid() {
+				return nil, false
+			}
+			out = append(out, n)
+		}
+
+		return out, true
+	}
+	// texts returns a rule's arguments when all are constant text.
+	texts := func(call *ast.CallExpr) ([]string, bool) {
+		var out []string
+		for _, arg := range call.Args {
+			text, ok := constString(info, arg)
+			if !ok || call.Ellipsis.IsValid() {
+				return nil, false
+			}
+			out = append(out, text)
+		}
+
+		return out, true
+	}
+	// alternatives writes texts as a group that matches any one of them.
+	// An empty text matches nothing in Laravel, and is left out.
+	alternatives := func(texts []string) (string, bool) {
+		var quoted []string
+		for _, text := range texts {
+			if text != "" {
+				quoted = append(quoted, regexp.QuoteMeta(text))
+			}
+		}
+
+		return "(?:" + strings.Join(quoted, "|") + ")", len(quoted) > 0
+	}
+
 	if conditional {
 		if call, ok := expr.(*ast.CallExpr); !ok || ruleKey(info, call) != rulePkg+".When" {
 			extra()
@@ -320,10 +412,26 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 			// That the two match is still only said in x-rules.
 			rules.confirmed = true
 			extra()
+		case "Present":
+			rules.present = true
+		case "Filled":
+			rules.filled = true
+		case "Accepted", "Declined":
+			// Both fail a field that isn't sent.
+			rules.required = true
+			rules.accepted = new(obj.Name() == "Accepted")
+		case "Base64":
+			rules.text = append(rules.text, textRule{name: g.ruleName(info, expr), encoding: "base64"})
 		case "Bail", "String", "File":
 			// These say nothing that the field's type doesn't.
 		default:
-			extra()
+			if format, ok := namedFormats[obj.Name()]; ok {
+				rules.text = append(rules.text, textRule{name: g.ruleName(info, expr), format: format})
+			} else if source, ok := namedPatterns[obj.Name()]; ok {
+				matching(source)
+			} else {
+				extra()
+			}
 		}
 
 	case *ast.CallExpr:
@@ -388,6 +496,53 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 				break
 			}
 			rules.patterns = append(rules.patterns, pattern)
+		case rulePkg + ".Digits":
+			if n, ok := counts(e); ok {
+				matching(fmt.Sprintf(`^[0-9]{%d}$`, n[0]))
+			} else {
+				extra()
+			}
+		case rulePkg + ".DigitsBetween":
+			if n, ok := counts(e); ok && n[0] <= n[1] {
+				matching(fmt.Sprintf(`^[0-9]{%d,%d}$`, max(n[0], 1), n[1]))
+			} else {
+				extra()
+			}
+		case rulePkg + ".MinDigits":
+			if n, ok := counts(e); ok {
+				matching(fmt.Sprintf(`^[0-9]{%d,}$`, max(n[0], 1)))
+			} else {
+				extra()
+			}
+		case rulePkg + ".MaxDigits":
+			if n, ok := counts(e); ok && n[0] >= 1 {
+				matching(fmt.Sprintf(`^[0-9]{1,%d}$`, n[0]))
+			} else {
+				extra()
+			}
+		case rulePkg + ".StartsWith", rulePkg + ".EndsWith":
+			affixes, ok := texts(e)
+			group, any := alternatives(affixes)
+			switch {
+			case !ok || !any:
+				extra()
+			case ruleKey(info, e) == rulePkg+".StartsWith":
+				matching("^" + group)
+			default:
+				matching(group + "$")
+			}
+		case rulePkg + ".RequiredKeys":
+			if keys, ok := texts(e); ok && rules.requiredKeys == nil {
+				rules.requiredKeys = keys
+			} else {
+				extra()
+			}
+		case rulePkg + ".AllowedKeys":
+			if keys, ok := texts(e); ok && rules.allowedKeys == nil {
+				rules.allowedKeys = keys
+			} else {
+				extra()
+			}
 		case rulePkg + ".URLSchemes":
 			rules.format = "uri"
 			extra()
@@ -580,7 +735,7 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 		return schema.Ref != "" && len(out.AllOf) == 1 && out.Enum == nil && out.Not == nil && out.XRules == nil && out.Items == nil
 	}
 
-	integer := func(n *float64) *int {
+	count := func(n *float64) *int {
 		if n == nil {
 			return nil
 		}
@@ -588,14 +743,57 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 		return new(int(*n))
 	}
 
+	// Some rules have a keyword only for fields of some types. On the
+	// others they are listed by name.
+	var unsaid []string
+	if rules.accepted != nil {
+		accepted := *rules.accepted
+		switch k := kind(t); {
+		case rules.enum != nil:
+			unsaid = append(unsaid, acceptance(accepted))
+		case k == kindBool:
+			out.Enum = []any{accepted}
+		case k == kindString && accepted:
+			out.Enum = []any{"yes", "on", "1", "true"}
+		case k == kindString:
+			out.Enum = []any{"no", "off", "0", "false"}
+		default:
+			unsaid = append(unsaid, acceptance(accepted))
+		}
+	}
+	if kind(t) != kindString {
+		for _, one := range rules.text {
+			unsaid = append(unsaid, one.name)
+		}
+	}
+	keyed := false
+	if inner, _ := strip(t); kind(t) == kindObject {
+		_, keyed = inner.Underlying().(*types.Map)
+	}
+	if !keyed {
+		if rules.requiredKeys != nil {
+			unsaid = append(unsaid, joinRule("required_keys", rules.requiredKeys))
+		}
+		if rules.allowedKeys != nil {
+			unsaid = append(unsaid, joinRule("allowed_keys", rules.allowedKeys))
+		}
+	}
+
 	switch kind(t) {
 	case kindString:
 		g.constrainString(&out, rules, name)
 	case kindNumber:
-		out.Minimum, out.Maximum, out.MultipleOf = rules.min, rules.max, rules.multipleOf
+		// A limit can't widen what the field's type holds.
+		if rules.min != nil && (out.Minimum == nil || *rules.min > *out.Minimum) {
+			out.Minimum = rules.min
+		}
+		if rules.max != nil && (out.Maximum == nil || *rules.max < *out.Maximum) {
+			out.Maximum = rules.max
+		}
+		out.MultipleOf = rules.multipleOf
 	case kindArray:
-		out.MinItems, out.MaxItems = integer(rules.min), integer(rules.max)
-		if rules.required && out.MinItems == nil {
+		out.MinItems, out.MaxItems = count(rules.min), count(rules.max)
+		if (rules.required || rules.filled) && out.MinItems == nil {
 			out.MinItems = new(1)
 		}
 		out.UniqueItems = rules.distinct
@@ -613,7 +811,20 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 			}
 		}
 	case kindObject:
-		out.MinProperties, out.MaxProperties = integer(rules.min), integer(rules.max)
+		out.MinProperties, out.MaxProperties = count(rules.min), count(rules.max)
+		if keyed {
+			if rules.filled && out.MinProperties == nil {
+				out.MinProperties = new(1)
+			}
+			out.Required = append(out.Required, rules.requiredKeys...)
+			if rules.allowedKeys != nil {
+				names := make([]any, len(rules.allowedKeys))
+				for i, key := range rules.allowedKeys {
+					names[i] = key
+				}
+				out.PropertyNames = &spec.Schema{Enum: names}
+			}
+		}
 		if m, ok := t.Underlying().(*types.Map); ok && rules.each != nil && out.AdditionalProperties != nil {
 			out.AdditionalProperties = g.constrain(out.AdditionalProperties, m.Elem(), rules.each, name)
 		}
@@ -646,6 +857,7 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 	if rules.not != nil {
 		out.Not = &spec.Schema{Enum: rules.not}
 	}
+	out.XRules = append(out.XRules, unsaid...)
 	out.XRules = append(out.XRules, rules.extra...)
 
 	if plain() {
@@ -671,11 +883,24 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 	if rules.format != "" {
 		out.Format = rules.format
 	}
+	for _, one := range rules.text {
+		switch {
+		case one.encoding != "":
+			out.ContentEncoding = one.encoding
+		case one.format == "":
+			// A pattern, which is written with the lengths below.
+		case out.Format == "" || out.Format == one.format:
+			out.Format = one.format
+		default:
+			out.XRules = append(out.XRules, one.name)
+		}
+	}
 
-	if rules.enum != nil {
+	if rules.enum != nil || out.Enum != nil {
 		// The values say how long the text is.
 		return
 	}
+	filled := rules.required || rules.filled
 
 	lo, hi := 0, -1
 	if rules.min != nil {
@@ -684,11 +909,22 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 	if rules.max != nil {
 		hi = int(*rules.max)
 	}
-	if rules.required {
+	if filled {
 		lo = max(lo, 1)
 	}
 
+	// A field has one pattern. Its own comes first, and then a named
+	// rule's: the named rules after that are listed.
 	patterns := slices.Clone(rules.patterns)
+	for _, one := range rules.text {
+		switch {
+		case one.pattern == "":
+		case len(patterns) == 0:
+			patterns = append(patterns, one.pattern)
+		default:
+			out.XRules = append(out.XRules, one.name)
+		}
+	}
 	switch {
 	// Beside a pattern of the field's own, the limits are plain lengths,
 	// since client generators such as orval can't combine two patterns.
@@ -708,11 +944,11 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 		// what Laravel accepts when the field is required, but maxLength
 		// could: " ab " is within Max(2). So the limit is written as a
 		// pattern that measures the text between the surrounding spaces.
-		if rules.required && lo > 0 {
+		if filled && lo > 0 {
 			out.MinLength = new(lo)
 		}
 		if hi >= 0 || lo >= 2 {
-			if pattern, ok := trimmedLength(lo, hi, !rules.required); ok {
+			if pattern, ok := trimmedLength(lo, hi, !filled); ok {
 				patterns = append([]string{pattern}, patterns...)
 			} else {
 				out.XRules = append(out.XRules, lengthRule(lo, hi))
@@ -730,6 +966,15 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 			out.AllOf = append(out.AllOf, &spec.Schema{Pattern: pattern})
 		}
 	}
+}
+
+// acceptance names the rule that a field be accepted or declined.
+func acceptance(accepted bool) string {
+	if accepted {
+		return "accepted"
+	}
+
+	return "declined"
 }
 
 // sameValues reports whether two lists hold the same values, in any order.

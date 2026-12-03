@@ -370,13 +370,21 @@ func basic(t *types.Basic) *spec.Schema {
 	case types.String, types.UntypedString:
 		return &spec.Schema{Type: "string"}
 	case types.Int, types.Int64, types.UntypedInt:
-		return &spec.Schema{Type: "integer", Format: "int64"}
+		return integer(64, false)
 	case types.Int32:
-		return &spec.Schema{Type: "integer", Format: "int32"}
-	case types.Int8, types.Int16:
-		return &spec.Schema{Type: "integer"}
-	case types.Uint, types.Uint8, types.Uint16, types.Uint32, types.Uint64:
-		return &spec.Schema{Type: "integer", Minimum: new(0.0)}
+		return integer(32, false)
+	case types.Int16:
+		return integer(16, false)
+	case types.Int8:
+		return integer(8, false)
+	case types.Uint, types.Uint64:
+		return integer(64, true)
+	case types.Uint32:
+		return integer(32, true)
+	case types.Uint16:
+		return integer(16, true)
+	case types.Uint8:
+		return integer(8, true)
 	case types.Float32:
 		return &spec.Schema{Type: "number", Format: "float"}
 	case types.Float64, types.UntypedFloat:
@@ -443,8 +451,8 @@ func (g *generator) enum(t *types.Named, u *types.Basic, values []*types.Const, 
 	}
 	name := g.name(key, t)
 
-	schema := basic(u)
-	schema.Format = ""
+	// The values say all that the type's size would.
+	schema := &spec.Schema{Type: basic(u).Type}
 	var lines, names []string
 	for _, c := range values {
 		value, ok := constValue(c.Val())
@@ -777,10 +785,11 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 			}
 			g.report(rule)
 			schema = g.constrain(schema, inner, rule, f.name)
-			// A required field can't be null, and a Sometimes field is
-			// only checked when it is sent.
-			nullable = nullable && !rule.required
-			required = rule.required && !partial
+			// A required or filled field can't be null, a present one must
+			// be sent but may be, and a Sometimes field is only checked
+			// when it is sent.
+			nullable = nullable && !rule.required && !rule.filled
+			required = (rule.required || rule.present) && !partial
 		}
 	} else {
 		required = !f.optional

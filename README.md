@@ -152,16 +152,33 @@ Read from the AST of the form's `Rules()` method.
 | Rule | Schema |
 | --- | --- |
 | `Required` | `required`; and `minLength: 1`, as a blank string fails it |
+| `Present` | `required`, and nothing more: the field may be empty or null |
+| `Filled` | `minLength: 1`, `minItems: 1`, or `minProperties: 1` for a map, and never null; the field may still be left out |
+| `Accepted`, `Declined` | `required`, and `enum: [true]` or `[false]` for a bool, or the words Laravel takes (`yes`, `on`, `1`, `true`) for a string |
 | `Min`, `Max`, `Between`, `Size` | By the field's type: length for strings, `minimum`/`maximum` for numbers, `minItems`/`maxItems` for slices |
 | `In`, `NotIn` | `enum`, `not: {enum}`. Typed constants are followed to their values, and so is a list that never changes: a package-level or local slice or array of constants that nothing assigns to, appends to, or takes the address of |
-| `Email`, `URL`, `UUID` | `format` |
+| `Email`, `URL`, `UUID`, `IPv4`, `IPv6`, `Date`, `DateTime` | `format` |
+| `Base64` | `contentEncoding: base64` |
 | `Regex` | `pattern`, translated (see [Patterns](#patterns)) |
+| `Alpha`, `AlphaNum`, `AlphaDash`, `ASCII`, `ULID`, `HexColor` | `pattern`: Laravel's own, translated. The first three take any language's letters, marks, and digits, as `\p{L}`, `\p{M}`, and `\p{N}` |
+| `Digits`, `DigitsBetween`, `MinDigits`, `MaxDigits` | `pattern`, such as `^[0-9]{4}$`, on a string |
+| `StartsWith`, `EndsWith` | `pattern`, such as `^SN-` or `\.txt$` |
+| `RequiredKeys`, `AllowedKeys` | `required` and `propertyNames`, on a map |
 | `MultipleOf` | `multipleOf` |
 | `Each(...)` | `items`; `Distinct` is `uniqueItems` |
 | `Confirmed` | A `<field>_confirmation` property beside the field, of the field's type and format, unless the form declares one. It is required when the field is; for an optional field its description says when it is read. That the two must match stays in `x-rules` |
 | `validation.Sometimes[T]` | Never required |
 | Pointer field | `type: [T, "null"]` |
 | `Unique`, `Exists`, `rule.Func`, `When`, custom rules, and anything else | Listed by name in `x-rules`, so the reader still sees them |
+
+A field has one `pattern`. A `Regex` of the field's own comes first, then
+the first named rule that is a pattern; any after that are listed in
+`x-rules`, and so is a rule about text on a field that isn't text, such as
+`Digits` on an `int`. These stay in `x-rules` because no keyword says them
+exactly: `IP` (either kind of address), `MACAddress` (whatever Go's
+`net.ParseMAC` reads), `Lowercase`, `Uppercase`, `NotRegex`,
+`DoesntStartWith`, `DoesntEndWith`, `Mimes`, `Extensions`, `Image`, and the
+rules that compare one field with another.
 
 ### Responses and errors
 
@@ -249,6 +266,7 @@ and reported.
 
 | Go | Schema |
 | --- | --- |
+| `int8`, `int16`, `uint8`, `uint16`, `uint32` | `integer` with the `minimum` and `maximum` the type holds. `int32` and `int64` have a `format`; `uint` and `uint64` a `minimum` of 0. A rule's limit can narrow these and never widen them |
 | Struct | A named component, with fields by their `json` tags; embedded structs flattened. See [Component names](#component-names) |
 | `time.Time` | `string`, `format: date-time` |
 | `date.Date` | `string`, `format: date` |
@@ -321,7 +339,8 @@ stated in the description:
 
 Fields that Laravel doesn't trim (`password`, `password_confirmation`,
 `current_password`) get plain `minLength` and `maxLength`, and so do fields
-with a `Regex` of their own: two patterns would need an `allOf`, which
+with a `Regex` of their own or a rule that is written as a pattern, such as
+`Alpha`: two patterns would need an `allOf`, which
 client generators such as orval turn into code that doesn't compile. For a
 pattern that rejects surrounding whitespace, such as a slug's, the plain
 lengths are exact. A limit over

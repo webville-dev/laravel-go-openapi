@@ -137,3 +137,78 @@ func TestStrconvTypesAPathParameter(t *testing.T) {
 	}
 	doc.wantWarnings()
 }
+
+// A rule that JSON Schema has a keyword for is written with it, and one
+// that it can only say of some fields is listed by name on the others.
+func TestNamedRulesAreWrittenAsKeywords(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, post("/api/devices", "fixture/handlers/formats.Store"))
+	property := func(name string) any { return doc.schema("Device", "properties", name) }
+
+	for name, want := range map[string]map[string]any{
+		"v4":   {"type": "string", "format": "ipv4"},
+		"v6":   {"type": "string", "format": "ipv6"},
+		"day":  {"type": "string", "format": "date"},
+		"seen": {"type": "string", "format": "date-time"},
+		"key":  {"type": "string", "contentEncoding": "base64"},
+		// Either kind of address has no one format, and a MAC address is
+		// whatever Go's net.ParseMAC reads.
+		"any": {"type": "string", "x-rules": []string{"ip"}},
+		"mac": {"type": "string", "x-rules": []string{"mac_address"}},
+
+		"ulid":   {"type": "string", "pattern": "^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$"},
+		"handle": {"type": "string", "pattern": `^[\p{L}\p{M}\p{N}]+$`},
+		"pin":    {"type": "string", "pattern": "^[0-9]{4}$"},
+		"code":   {"type": "string", "pattern": "^[0-9]{6,8}$"},
+		"short":  {"type": "string", "pattern": "^[0-9]{1,3}$"},
+		"long":   {"type": "string", "pattern": "^[0-9]{10,}$"},
+		"serial": {"type": "string", "pattern": `^(?:SN-|sn\.)`},
+		"path":   {"type": "string", "pattern": `\.(?:txt|md)$`},
+		// No pattern says what text doesn't end with, and digits are counted
+		// in text, not in a number.
+		"file":    {"type": "string", "x-rules": []string{"doesnt_end_with:.exe"}},
+		"version": {"type": "integer", "format": "int64", "x-rules": []string{"digits:2"}},
+
+		// A length beside a named rule's pattern is plain, as it is beside a
+		// Regex: two patterns would need an allOf.
+		"name":  {"type": "string", "pattern": `^[\p{L}\p{M}]+$`, "minLength": 1, "maxLength": 40},
+		"label": {"type": "string", "pattern": `^[\x00-\x7F]*$`, "minLength": 2, "maxLength": 20},
+		// A field has one pattern: its own, and the rest by name.
+		"both": {
+			"type": "string", "pattern": "^[a-z]", "x-rules": []string{"alpha_num", "ulid"},
+			"description": "Has a pattern of its own, so the named rule beside it is listed.",
+		},
+
+		// Present must be sent, and may be null. Filled may be left out, and
+		// can't be null or empty.
+		"note": {"type": []string{"string", "null"}},
+		"tags": {"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "pattern": `^[\p{L}\p{M}]+$`}},
+		"options": {
+			"type": "object", "additionalProperties": map[string]any{"type": "string"}, "minProperties": 1,
+			"required": []string{"theme"}, "propertyNames": map[string]any{"enum": []string{"theme", "locale"}},
+		},
+
+		"terms":    {"type": "boolean", "enum": []bool{true}},
+		"tracking": {"type": "boolean", "enum": []bool{false}},
+		"consent":  {"type": "string", "enum": []string{"yes", "on", "1", "true"}},
+
+		// A sized integer holds no more than its size, whatever a rule says.
+		"tiny":   {"type": "integer", "minimum": -128, "maximum": 127},
+		"small":  {"type": "integer", "minimum": -32768, "maximum": 32767},
+		"medium": {"type": "integer", "format": "int32"},
+		"byte":   {"type": "integer", "minimum": 0, "maximum": 255},
+		"port":   {"type": "integer", "minimum": 0, "maximum": 65535},
+		"count":  {"type": "integer", "minimum": 0, "maximum": 4294967295},
+		"total":  {"type": "integer", "minimum": 0},
+		"level":  {"type": "integer", "minimum": 1, "maximum": 255},
+	} {
+		equal(t, name, property(name), want)
+	}
+
+	owner := property("owner").(map[string]any)
+	equal(t, "owner's type", owner["type"], "string")
+	equal(t, "owner's minLength", owner["minLength"], 1)
+
+	equal(t, "the required fields", doc.schema("Device", "required"), []string{"name", "note", "terms", "tracking", "consent"})
+	equal(t, "a response's sized integer", doc.schema("Reading", "properties", "drift"), map[string]any{"type": "integer", "minimum": -32768, "maximum": 32767})
+	doc.wantWarnings()
+}
