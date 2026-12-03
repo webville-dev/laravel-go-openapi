@@ -1,6 +1,7 @@
 package openapi_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -220,9 +221,11 @@ func TestTheDocumentsRouteFailsInJSON(t *testing.T) {
 			if want := `{"message":"Server Error"}`; res.Body != want {
 				t.Errorf("the body is %s, want %s", res.Body, want)
 			}
-			// The cause is for the log and the error tracker.
-			if len(res.Reported) != 1 || !strings.Contains(res.Reported[0].Error(), filepath.Join(root, "docs/openapi.json")+": is a directory") {
-				t.Errorf("the application reported %v, want the read's error", res.Reported)
+			// The cause is for the log and the error tracker, in the words
+			// of the system the application runs on.
+			_, cause := os.ReadFile(filepath.Join(root, "docs/openapi.json"))
+			if want := "openapi: reading the document: " + fmt.Sprint(cause); len(res.Reported) != 1 || res.Reported[0].Error() != want {
+				t.Errorf("the application reported %v, want %q", res.Reported, want)
 			}
 		})
 	})
@@ -231,8 +234,10 @@ func TestTheDocumentsRouteFailsInJSON(t *testing.T) {
 		client, root := unreadable(t, openapi.Options{}, true)
 		asked(t, client, func(t *testing.T, res *webtest.Response) {
 			res.AssertInternalServerError().AssertHeader("Content-Type", "application/json")
-			if !strings.Contains(res.Body, "openapi: reading the document: ") || !strings.Contains(res.Body, root) {
-				t.Errorf("the body is %s, want the read's error", res.Body)
+			_, cause := os.ReadFile(filepath.Join(root, "docs/openapi.json"))
+			var body struct{ Message string }
+			if err := json.Unmarshal([]byte(res.Body), &body); err != nil || body.Message != "openapi: reading the document: "+fmt.Sprint(cause) {
+				t.Errorf("the body is %s, want the read's error, %q", res.Body, cause)
 			}
 		})
 	})
@@ -317,7 +322,11 @@ func TestADocumentThatCantBeEncodedIsAnErrorAndNoReport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		module := strings.Replace(string(content), "module github.com/webville-dev/laravel-go-openapi\n", "module github.com/webville-dev/laravel-go-openapi_test\n", 1)
+		// Without the line's end, which is \r\n in a Windows checkout.
+		module := strings.Replace(string(content), "module github.com/webville-dev/laravel-go-openapi", "module github.com/webville-dev/laravel-go-openapi_test", 1)
+		if name == "go.mod" && module == string(content) {
+			t.Fatal("go.mod doesn't declare the module github.com/webville-dev/laravel-go-openapi")
+		}
 		write(t, filepath.Join(root, name), module)
 	}
 	const depth = 10_000
