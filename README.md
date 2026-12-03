@@ -599,8 +599,9 @@ golangci-lint and govulncheck.
 ```sh
 make test         # unit and golden tests
 make test/example # the example's tests, against its running API
+make test/latest  # the tests against the newest go.laravel.com
 make golden       # rewrite the golden files
-make audit        # every check CI runs; run it before pushing
+make audit        # every check CI runs on a push; run it before pushing
 make tidy         # tidy every module and format the Go files
 make generate     # write the example's document
 make fuzz         # search for new fuzz inputs, FUZZTIME=1m per target

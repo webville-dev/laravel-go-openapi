@@ -55,6 +55,16 @@ test:
 test/example:
 	cd example && go test -count=1 ./...
 
+## test/latest: run the tests against the newest go.laravel.com, in a copy of the tracked files
+.PHONY: test/latest
+test/latest:
+	@copy=$$(mktemp -d) && trap 'rm -rf "$$copy"' EXIT && \
+		git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$$copy" && \
+		for module in . internal/generator/testdata/app internal/generator/testdata/misuse; do \
+			(cd "$$copy/$$module" && go get go.laravel.com@latest && go mod tidy) || exit 1; \
+		done && \
+		cd "$$copy" && go list -m go.laravel.com && go test -count=1 ./...
+
 ## test/cover: run the tests and open a coverage report
 .PHONY: test/cover
 test/cover:

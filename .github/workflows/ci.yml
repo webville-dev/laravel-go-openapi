@@ -5,17 +5,18 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Mondays at 06:00 UTC: an advisory can be published against a
-    # dependency without any commit here.
+    # Mondays at 06:00 UTC: an advisory or a go.laravel.com release can
+    # come out without any commit here.
     - cron: "0 6 * * 1"
+  # Runs the weekly job by hand.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   check:
-    # The weekly run is for new advisories alone.
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,16 +43,27 @@ jobs:
       - name: govulncheck
         run: make vuln
 
-  # Pushes run govulncheck in check. This job catches an advisory published
-  # against a dependency while nothing here changes.
-  govulncheck:
-    if: github.event_name == 'schedule'
+  # Catches what changes while nothing here does: an advisory published
+  # against a dependency, or a go.laravel.com release that users resolve to
+  # before go.mod's minimum is raised.
+  weekly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+            example/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: govulncheck
         run: make vuln
+      - name: newest go.laravel.com
+        run: make test/latest

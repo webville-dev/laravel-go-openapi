@@ -351,6 +351,11 @@ four golden files pin the whole document and every warning.
   toolchain line; change them together.
 - **Lint and vulnerability tools are pinned in `tools/go.mod`** and run with
   `go tool -modfile`. The README says how to upgrade them.
+- **The root module's requirements are raised by hand**, only when the code
+  needs a newer version: they become the minimums of every application that
+  installs the package. Users still resolve newer `go.laravel.com`
+  releases, so CI runs `make test/latest` weekly, which tests a copy of the
+  repository, fixtures included, against the newest `go.laravel.com`.
 - **Tests run without `-race`.** Nothing in the package or its tests runs
   concurrently, and the race detector triples the test time. The first
   goroutine or `t.Parallel` brings it back.

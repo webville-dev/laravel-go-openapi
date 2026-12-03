@@ -35,6 +35,7 @@
 - While iterating → `go test` scoped to the package or test you changed. When done → `make audit`.
 - Run lint and vulnerability tools through the Makefile. `example/` and `tools/` are separate modules: run Go commands from the module you mean.
 - New Go version → change the `toolchain` line in all three `go.mod` files together; raise the `go` line only when the code or `go.laravel.com` requires it.
+- Raise a requirement in the root `go.mod` only when the code needs the newer version; `make test/latest` covers newer `go.laravel.com` releases.
 
 ## Repository
 
