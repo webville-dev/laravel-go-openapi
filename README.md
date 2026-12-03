@@ -575,7 +575,7 @@ The command then loads the application's packages with `go/packages`
 about half a second), finds each route's handler by the name in the route
 table, and walks its body with `go/ast` and `go/types`.
 
-## Develop
+## Development
 
 ```sh
 go test ./...                               # unit and golden tests
@@ -587,3 +587,40 @@ and warnings are in `testdata/openapi.golden.json` and
 `testdata/warnings.golden.txt`. `testdata/misuse` is a second one whose
 directives are all wrong, with the warnings in `testdata/misuse.golden.txt`.
 The pattern tests need `node` on the `PATH`, and are skipped without it.
+
+CI runs these, in `.github/workflows/ci.yml`. Run them from the root
+before pushing:
+
+```sh
+go mod verify
+go mod tidy -diff
+git ls-files -z '*.go' | xargs -0 gofmt -l   # prints nothing when formatted
+go vet ./...
+go test -race -count=1 -coverpkg=./... ./...
+go tool -modfile=tools/go.mod staticcheck ./...
+go tool -modfile=tools/go.mod govulncheck ./...
+```
+
+And from `example/`:
+
+```sh
+go mod tidy -diff
+go vet ./...
+go tool -modfile=../tools/go.mod staticcheck ./...
+go run . openapi:generate --check --strict
+```
+
+staticcheck and govulncheck are pinned in `tools/go.mod`, a module of its
+own, so that they stay out of the requirements of an application that
+installs the package. Upgrade one there:
+
+```sh
+cd tools && go get -tool honnef.co/go/tools/cmd/staticcheck@latest
+```
+
+The fuzz tests run their seeds with `go test`. To search for new inputs:
+
+```sh
+go test ./internal/generator -run '^$' -fuzz '^FuzzECMAPattern$' -fuzztime 1m
+go test ./internal/generator -run '^$' -fuzz '^FuzzSplitMembers$' -fuzztime 1m
+```

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays at 06:00 UTC: an advisory can be published against a
+    # dependency without any commit here.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The weekly run is for new advisories alone.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The pattern tests fail without Node when CI is set.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: go mod verify
+        run: go mod verify
+      - name: go mod tidy -diff
+        run: go mod tidy -diff
+      - name: gofmt
+        run: |
+          unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          echo "$unformatted"
+          test -z "$unformatted"
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race -count=1 -coverpkg=./... ./...
+      - name: staticcheck
+        run: go tool -modfile=tools/go.mod staticcheck ./...
+
+      - name: example, go mod tidy -diff
+        working-directory: example
+        run: go mod tidy -diff
+      - name: example, go vet
+        working-directory: example
+        run: go vet ./...
+      - name: example, staticcheck
+        working-directory: example
+        run: go tool -modfile=../tools/go.mod staticcheck ./...
+      # The example's tests need Postgres. The command needs only the source.
+      - name: example, the committed document is up to date
+        working-directory: example
+        run: go run . openapi:generate --check --strict
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go tool -modfile=tools/go.mod govulncheck ./...
