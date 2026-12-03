@@ -105,13 +105,17 @@ func (g *generator) union(d *directive) (*union, bool) {
 }
 
 // splitMembers splits a union at the bars outside its strings and
-// brackets.
+// brackets. In a "..." string a backslash keeps the character after it in
+// the string, as Go reads one, and a `...` string has no escapes.
 func splitMembers(args string) []string {
 	var out []string
-	var part strings.Builder
-	quote, depth := rune(0), 0
-	for _, r := range args {
+	quote, escaped, depth, start := rune(0), false, 0, 0
+	for i, r := range args {
 		switch {
+		case escaped:
+			escaped = false
+		case quote == '"' && r == '\\':
+			escaped = true
 		case quote != 0:
 			if r == quote {
 				quote = 0
@@ -123,15 +127,12 @@ func splitMembers(args string) []string {
 		case r == ']' || r == ')' || r == '}':
 			depth--
 		case r == '|' && depth == 0:
-			out = append(out, strings.TrimSpace(part.String()))
-			part.Reset()
-
-			continue
+			out = append(out, strings.TrimSpace(args[start:i]))
+			start = i + 1
 		}
-		part.WriteRune(r)
 	}
 
-	return append(out, strings.TrimSpace(part.String()))
+	return append(out, strings.TrimSpace(args[start:]))
 }
 
 // literalValue returns the value of a Go string, number, or boolean
