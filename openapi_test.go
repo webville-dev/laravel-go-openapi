@@ -1,6 +1,8 @@
 package openapi_test
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -294,6 +296,66 @@ func TestThePackageSeesEveryRoute(t *testing.T) {
 }
 
 func listOrders(*web.Request) *web.Response { return web.JSON([]string{}) }
+
+// A document that can't be encoded is an error from Report, and no part of
+// a Report.
+//
+// Go's encoder refuses JSON nested more than 10,000 deep, and its decoder
+// reads exactly that much. So an //openapi:example of 10,000 arrays, one
+// inside the next, is valid JSON that the generator reads, and it is then
+// one value too deep to write: the document holds it inside a schema, in
+// a response, in a path. The depth is the standard library's limit, which
+// is why the test asks for an error and not for the library's words. An
+// example a level deeper wouldn't be read at all, and would be a warning.
+func TestADocumentThatCantBeEncodedIsAnErrorAndNoReport(t *testing.T) {
+	// The handler is a function of this test, and the application's source
+	// declares it again in a package of the same path, for the generator to
+	// read: the module's requirements are this one's, which has Laravel.
+	root := t.TempDir()
+	for _, name := range []string{"go.mod", "go.sum"} {
+		content, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		module := strings.Replace(string(content), "module github.com/webville-dev/laravel-go-openapi\n", "module github.com/webville-dev/laravel-go-openapi_test\n", 1)
+		write(t, filepath.Join(root, name), module)
+	}
+	const depth = 10_000
+	write(t, filepath.Join(root, "nested.go"), `package openapi_test
+
+import "go.laravel.com/web"
+
+type nested struct {
+	//openapi:example `+strings.Repeat("[", depth)+strings.Repeat("]", depth)+`
+	Value any `+"`json:\"value\"`"+`
+}
+
+func showNested(*web.Request) *web.Response { return web.JSON(nested{}) }
+`)
+
+	pkg := openapi.New()
+	laraveltest.New(t, laravel.Options{
+		Packages:  []laravel.Package{pkg},
+		Configure: func(cfg *config.Config, _ *config.Env) { cfg.App.BasePath = root },
+		Routes: laravel.Routes{
+			API: func(route *routing.Router, _ *config.Config) { route.Get("/nested", showNested) },
+		},
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
+
+	report, err := pkg.Report(root)
+	if report != nil {
+		t.Errorf("Report returned a report with %d bytes of document beside its error", len(report.Document))
+	}
+	// An error from loading the source would have another start.
+	if err == nil || !strings.HasPrefix(err.Error(), "openapi: encoding the document: ") {
+		t.Fatalf("the error is %.200q, want one that starts %q", fmt.Sprint(err), "openapi: encoding the document: ")
+	}
+	if errors.Unwrap(err) == nil {
+		t.Errorf("the error %.200q wraps no cause", err)
+	}
+}
+
+func showNested(*web.Request) *web.Response { return web.JSON(nil) }
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
