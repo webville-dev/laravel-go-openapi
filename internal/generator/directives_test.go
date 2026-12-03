@@ -99,32 +99,44 @@ func TestResponseDirectivesAddWhatTheWalkCantSee(t *testing.T) {
 func TestTypeDirectivesDescribeOpenValues(t *testing.T) {
 	doc := documentOf(t, generator.Config{}, annotated...)
 	property := func(name string, path ...string) any {
-		return doc.schema("Event", append([]string{"properties", name}, path...)...)
+		return doc.schema("EventBase", append([]string{"properties", name}, path...)...)
 	}
 	ref := func(name string) map[string]string { return map[string]string{"$ref": "#/components/schemas/" + name} }
 	null := map[string]string{"type": "null"}
 
 	// A sibling property chooses the type: the struct is oneOf a case for
-	// each value, and the discriminator maps each value to its case.
-	equal(t, "the cases", doc.schema("Event", "oneOf"), []any{ref("EventPayloadOrder"), ref("EventPayloadRefund")})
-	equal(t, "the discriminator", doc.schema("Event", "discriminator"), map[string]any{
+	// each value and nothing else, and the discriminator maps each value
+	// to its case.
+	discriminator := map[string]any{
 		"propertyName": "kind",
 		"mapping": map[string]string{
 			"order":  "#/components/schemas/EventPayloadOrder",
 			"refund": "#/components/schemas/EventPayloadRefund",
 		},
+	}
+	equal(t, "the struct", doc.schema("Event"), map[string]any{
+		"description":   "One entry of the audit trail.",
+		"oneOf":         []any{ref("EventPayloadOrder"), ref("EventPayloadRefund")},
+		"discriminator": discriminator,
 	})
+	// A case is whole: the properties every case has, and its own two,
+	// with the descriptions the struct gives them.
 	equal(t, "a case", doc.schema("EventPayloadOrder"), map[string]any{
 		"description": `An Event when its kind is "order".`,
-		"type":        "object",
-		"properties": map[string]any{
-			"kind":    map[string]string{"type": "string", "const": "order"},
-			"payload": map[string]any{"anyOf": []any{ref("OrderPayload"), null}},
-		},
-		"required": []string{"kind", "payload"},
+		"allOf": []any{ref("EventBase"), map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"kind":    map[string]string{"description": "Says which type Payload holds.", "type": "string", "const": "order"},
+				"payload": map[string]any{"description": "What happened, or null once it has been purged.", "anyOf": []any{ref("OrderPayload"), null}},
+			},
+			"required": []string{"kind", "payload"},
+		}},
 	})
-	equal(t, "the property that chooses", property("kind", "enum"), []string{"order", "refund"})
-	equal(t, "the chosen property", property("payload"), map[string]string{"description": "What happened, or null once it has been purged."})
+	equal(t, "the shared properties' description", doc.schema("EventBase", "description"), "What every Event has, whichever its kind is.")
+	equal(t, "the shared properties' type", doc.schema("EventBase", "type"), "object")
+	equal(t, "the shared required properties", doc.schema("EventBase", "required"), []string{"id", "changes", "attachment", "actor", "level", "priority", "meta", "Source", "legacy"})
+	equal(t, "the property that chooses, among the shared ones", property("kind"), nil)
+	equal(t, "the chosen property, among the shared ones", property("payload"), nil)
 
 	// Types that nothing chooses between are oneOf.
 	equal(t, "a union", property("attachment"), map[string]any{"oneOf": []any{ref("Note"), ref("Link"), null}})
@@ -147,9 +159,49 @@ func TestTypeDirectivesDescribeOpenValues(t *testing.T) {
 	})
 }
 
+// The component of the properties that every case has is named after the
+// struct, and never takes a name that a type of the application has, nor
+// gives its own up to one.
+func TestTheSharedPropertiesOfAUnionHaveANameOfTheirOwn(t *testing.T) {
+	ref := func(name string) map[string]string { return map[string]string{"$ref": "#/components/schemas/" + name} }
+	parcels, bases := get("/api/parcels", "fixture/handlers/unions.Parcels"), get("/api/bases", "fixture/handlers/unions.Bases")
+	weight := map[string]any{"weight": map[string]string{"type": "integer", "format": "int64"}}
+
+	// The application's ParcelBase is documented first.
+	doc := documentOf(t, generator.Config{}, bases, parcels)
+	equal(t, "the type", doc.schema("ParcelBase", "properties"), weight)
+	equal(t, "the shared properties", doc.schema("ParcelBase2", "required"), []string{"id"})
+	equal(t, "a case's shared properties", doc.schema("ParcelContentsBox", "allOf").([]any)[0], ref("ParcelBase2"))
+
+	// And the struct that one property chooses in is.
+	doc = documentOf(t, generator.Config{}, parcels, bases)
+	equal(t, "the shared properties", doc.schema("ParcelBase", "required"), []string{"id"})
+	equal(t, "a case's shared properties", doc.schema("ParcelContentsBox", "allOf").([]any)[0], ref("ParcelBase"))
+	equal(t, "the type", doc.schema("UnionsParcelBase", "properties"), weight)
+	equal(t, "the type's response", doc.at("paths", "/api/bases", "get", "responses", "200", "content", "application/json", "schema", "items"), ref("UnionsParcelBase"))
+}
+
+// A struct of only the property that chooses and the one it chooses for
+// has nothing to share, so its cases are plain objects.
+func TestAUnionWithNoSharedPropertiesHasNoBase(t *testing.T) {
+	doc := documentOf(t, generator.Config{}, get("/api/pairs", "fixture/handlers/unions.Pairs"))
+
+	equal(t, "the shared properties", doc.schema("PairBase"), nil)
+	equal(t, "a case", doc.schema("PairValueBag"), map[string]any{
+		"description": `A Pair when its kind is "bag".`,
+		"type":        "object",
+		"properties": map[string]any{
+			"kind":  map[string]string{"type": "string", "const": "bag"},
+			"value": map[string]string{"$ref": "#/components/schemas/Bag"},
+		},
+		"required": []string{"kind", "value"},
+	})
+	equal(t, "the struct", doc.schema("Pair", "properties"), nil)
+}
+
 func TestFreeformExampleDescriptionAndDeprecated(t *testing.T) {
 	doc := documentOf(t, generator.Config{}, annotated...)
-	property := func(name string) any { return doc.schema("Event", "properties", name) }
+	property := func(name string) any { return doc.schema("EventBase", "properties", name) }
 
 	equal(t, "freeform", property("changes"), map[string]any{
 		"description":          "The fields that changed, by name.",
@@ -158,13 +210,13 @@ func TestFreeformExampleDescriptionAndDeprecated(t *testing.T) {
 		"examples":             []any{map[string]string{"status": "paid"}},
 	})
 	// A string's example is JSON or the text itself.
-	equal(t, "examples", doc.schema("Event", "properties", "level", "examples"), []string{"high", "low"})
+	equal(t, "examples", doc.schema("EventBase", "properties", "level", "examples"), []string{"high", "low"})
 	equal(t, "a type's description", doc.schema("Event", "description"), "One entry of the audit trail.")
 	equal(t, "deprecated", property("priority"), map[string]any{
 		"description": "Deprecated: Use level.", "type": "integer", "format": "int64", "deprecated": true,
 	})
 	// Go's own Deprecated: paragraph says the same.
-	equal(t, "Deprecated:", doc.schema("Event", "properties", "legacy", "deprecated"), true)
+	equal(t, "Deprecated:", doc.schema("EventBase", "properties", "legacy", "deprecated"), true)
 }
 
 // misused are the routes of the fixture application whose directives are

@@ -448,12 +448,36 @@ without adding an import for a comment's sake, give the import path:
   value could match both, so the union is written as `anyOf` and reported:
   name the property that tells them apart.
 - **A property that chooses**, such as `subject_type` for `subject`, is a
-  sibling of the field, so the struct itself states the choice. It becomes
-  `oneOf` a case component for each value (`ActivitySubjectTask`), in which
-  the property is a `const` and the field is that value's type; and a
-  `discriminator` whose `mapping` sends each value to its case. The
-  property's own schema lists the values as its `enum`. `| nil` makes the
-  field nullable in every case.
+  sibling of the field, so the struct itself states the choice. The struct
+  becomes `oneOf` a case component for each value (`ActivitySubjectTask`)
+  and a `discriminator` whose `mapping` sends each value to its case, with
+  no properties of its own. Each case is the whole struct for its value:
+  `allOf` the properties every case has, which are a component named
+  after the struct (`ActivityBase`), and an object in which the property
+  is a `const` and the field is that value's type. `| nil` makes the field
+  nullable in every case. A struct with no other property has no base, and
+  its cases are plain objects.
+
+  ```json
+  "Activity": {
+    "oneOf": [{ "$ref": "#/components/schemas/ActivitySubjectTask" }, …],
+    "discriminator": { "propertyName": "subject_type", "mapping": { "task": "#/components/schemas/ActivitySubjectTask", … } }
+  },
+  "ActivityBase": { "type": "object", "properties": { "id": …, "created_at": … }, "required": [ … ] },
+  "ActivitySubjectTask": { "allOf": [
+    { "$ref": "#/components/schemas/ActivityBase" },
+    { "type": "object",
+      "properties": { "subject_type": { "type": "string", "const": "task" }, "subject": { "$ref": "#/components/schemas/TaskSubject" } },
+      "required": ["subject_type", "subject"] }
+  ] }
+  ```
+
+  The struct keeps nothing beside its `oneOf` because client generators
+  read `oneOf` as "the value is one of these types": with properties
+  beside it, openapi-generator's Dart doesn't compile, and
+  openapi-python-client, Kiota, and swift-openapi-generator drop them. If
+  the application has a type named as the base would be, the base is
+  numbered (`ActivityBase2`).
 - **Values** are for a string or number whose rules are built when the
   request arrives, such as `rule.In(sorts...)` over a list made in a loop.
   They are the field's `enum`, or its items' for a slice.

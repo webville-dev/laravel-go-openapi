@@ -559,9 +559,20 @@ func jsonKind(value any) string {
 // which type another holds, as an activity's subject_type does for its
 // subject. The two are siblings, so the choice is the struct's to state:
 // it is oneOf a case for each value, with a discriminator that maps each
-// value to its case. A case fixes the property's value and gives the type
-// that goes with it.
+// value to its case, and nothing else.
+//
+// A case is the whole struct for one value: allOf the properties that
+// every case has, which are a component of their own, and an object that
+// fixes the property's value and gives the type that goes with it. The
+// struct keeps no properties beside its oneOf. That is as valid, and it is
+// what client generators don't agree on: openapi-generator's Dart writes
+// code that doesn't compile, and openapi-python-client, Kiota and Swift
+// take the value to be one of the cases and nothing more, so the
+// properties beside them are lost.
 func (g *generator) discriminate(schema *spec.Schema, parent string, fields []field, m mode) {
+	// own are the two properties that each case states for itself.
+	var own []string
+	var cases []*spec.Schema
 	for _, f := range fields {
 		typed := first(g.directives[f.v.Pos()], "type")
 		inner, _ := strip(f.v.Type())
@@ -605,22 +616,21 @@ func (g *generator) discriminate(schema *spec.Schema, parent string, fields []fi
 		members := slices.Clone(u.members)
 		slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.tag, b.tag) })
 		schema.Discriminator = &spec.Discriminator{PropertyName: u.property, Mapping: spec.NewMap[string]()}
-		if sibling.Ref == "" && sibling.Enum == nil {
-			// The values given are the ones the property takes.
-			listed := *sibling
-			for _, one := range members {
-				listed.Enum = append(listed.Enum, one.tag)
-			}
-			schema.Properties.Set(u.property, &listed)
-		}
+		own = []string{u.property, f.name}
+		// What the struct says of the field, such as its description: the
+		// field's schema is otherwise empty, as its type is the case's to
+		// give.
+		said, _ := schema.Properties.Get(f.name)
 		for _, one := range members {
 			payload := g.schema(one.t, m, typed.pos)
 			if u.null {
 				payload = spec.Nullable(payload)
 			}
+			payload = withProse(payload, said)
+			chooser := withProse(&spec.Schema{Type: "string", Const: one.tag}, sibling)
 
 			branch := &spec.Schema{Type: "object", Properties: spec.NewMap[*spec.Schema](), Required: []string{u.property}}
-			branch.Properties.Set(u.property, &spec.Schema{Type: "string", Const: one.tag})
+			branch.Properties.Set(u.property, chooser)
 			branch.Properties.Set(f.name, payload)
 			if slices.Contains(schema.Required, f.name) {
 				branch.Required = append(branch.Required, f.name)
@@ -629,10 +639,63 @@ func (g *generator) discriminate(schema *spec.Schema, parent string, fields []fi
 
 			name := g.caseName(parent + exportedName(f.name) + exportedName(one.tag))
 			g.schemas.Set(name, branch)
+			cases = append(cases, branch)
 			schema.OneOf = append(schema.OneOf, spec.Ref(name))
 			schema.Discriminator.Mapping.Set(one.tag, "#/components/schemas/"+name)
 		}
 	}
+	if schema.Discriminator == nil {
+		return
+	}
+
+	// The properties that every case has are a component, so each case
+	// refers to them and none repeats them.
+	shared := &spec.Schema{
+		Type:        "object",
+		Description: fmt.Sprintf("What every %s has, whichever its %s is.", parent, schema.Discriminator.PropertyName),
+		Properties:  spec.NewMap[*spec.Schema](),
+	}
+	for _, name := range schema.Properties.Keys() {
+		if !slices.Contains(own, name) {
+			property, _ := schema.Properties.Get(name)
+			shared.Properties.Set(name, property)
+		}
+	}
+	for _, name := range schema.Required {
+		if !slices.Contains(own, name) {
+			shared.Required = append(shared.Required, name)
+		}
+	}
+	if shared.Properties.Len() > 0 {
+		// The name is reserved as a case's is, so it is never one that a
+		// type of the application has, and no type takes it later.
+		base := g.caseName(parent + "Base")
+		g.schemas.Set(base, shared)
+		for _, branch := range cases {
+			*branch = spec.Schema{Description: branch.Description, AllOf: []*spec.Schema{spec.Ref(base), {
+				Type: "object", Properties: branch.Properties, Required: branch.Required,
+			}}}
+		}
+	}
+	*schema = spec.Schema{OneOf: schema.OneOf, Discriminator: schema.Discriminator}
+}
+
+// withProse returns schema with what from says about a property in words:
+// its description, its examples, and that it is deprecated.
+func withProse(schema, from *spec.Schema) *spec.Schema {
+	if from == nil || from.Description == "" && from.Examples == nil && !from.Deprecated {
+		return schema
+	}
+	out := *schema
+	if from.Description != "" {
+		out.Description = from.Description
+	}
+	if from.Examples != nil {
+		out.Examples = from.Examples
+	}
+	out.Deprecated = out.Deprecated || from.Deprecated
+
+	return &out
 }
 
 func lowerFirst(text string) string {

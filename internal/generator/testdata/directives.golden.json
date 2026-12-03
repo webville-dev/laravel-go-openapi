@@ -192,22 +192,29 @@
       },
       "Event": {
         "description": "One entry of the audit trail.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EventPayloadOrder"
+          },
+          {
+            "$ref": "#/components/schemas/EventPayloadRefund"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "order": "#/components/schemas/EventPayloadOrder",
+            "refund": "#/components/schemas/EventPayloadRefund"
+          }
+        }
+      },
+      "EventBase": {
+        "description": "What every Event has, whichever its kind is.",
         "type": "object",
         "properties": {
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "kind": {
-            "description": "Says which type Payload holds.",
-            "type": "string",
-            "enum": [
-              "order",
-              "refund"
-            ]
-          },
-          "payload": {
-            "description": "What happened, or null once it has been purged."
           },
           "changes": {
             "description": "The fields that changed, by name.",
@@ -273,8 +280,6 @@
         },
         "required": [
           "id",
-          "kind",
-          "payload",
           "changes",
           "attachment",
           "actor",
@@ -283,69 +288,72 @@
           "meta",
           "Source",
           "legacy"
-        ],
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/EventPayloadOrder"
-          },
-          {
-            "$ref": "#/components/schemas/EventPayloadRefund"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "order": "#/components/schemas/EventPayloadOrder",
-            "refund": "#/components/schemas/EventPayloadRefund"
-          }
-        }
+        ]
       },
       "EventPayloadOrder": {
         "description": "An Event when its kind is \"order\".",
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "order"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventBase"
           },
-          "payload": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OrderPayload"
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Says which type Payload holds.",
+                "type": "string",
+                "const": "order"
               },
-              {
-                "type": "null"
+              "payload": {
+                "description": "What happened, or null once it has been purged.",
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OrderPayload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
+            },
+            "required": [
+              "kind",
+              "payload"
             ]
           }
-        },
-        "required": [
-          "kind",
-          "payload"
         ]
       },
       "EventPayloadRefund": {
         "description": "An Event when its kind is \"refund\".",
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "refund"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventBase"
           },
-          "payload": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RefundPayload"
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Says which type Payload holds.",
+                "type": "string",
+                "const": "refund"
               },
-              {
-                "type": "null"
+              "payload": {
+                "description": "What happened, or null once it has been purged.",
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefundPayload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
+            },
+            "required": [
+              "kind",
+              "payload"
             ]
           }
-        },
-        "required": [
-          "kind",
-          "payload"
         ]
       },
       "Link": {
