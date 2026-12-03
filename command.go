@@ -64,10 +64,12 @@ func (cmd *generate) Flags(flags *flag.FlagSet) {
 //
 // The warnings, the notes, and the count of operations without a summary
 // go to standard error, so that --stdout prints the document alone. Run
-// returns an error, which makes the command exit with a failure, when the
-// source can't be read, when --strict is set and there are warnings, when
-// --check is set and the file is missing or out of date, or when the file
-// can't be written.
+// returns an error, which makes the command exit 1, when the source can't
+// be read, when --strict is set and there are warnings, when --check is
+// set and the file is missing or out of date, or when the file can't be
+// written. What --strict and --check refuse is an answer and not a fault:
+// that error is a [console.ExitError], which Laravel prints and doesn't
+// report.
 func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	root, err := filepath.Abs(config.From(ctx).App.BasePath)
 	if err != nil {
@@ -111,7 +113,7 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 			parts = "part"
 		}
 
-		return fmt.Errorf("openapi: %d %s of the API couldn't be read from the source, and --strict allows none", len(warnings), parts)
+		return refusal("openapi: %d %s of the API couldn't be read from the source, and --strict allows none", len(warnings), parts)
 	}
 
 	// --undocumented is a report on the source: it leaves the document
@@ -138,7 +140,7 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	if cmd.check {
 		current, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("openapi: %s doesn't exist: run openapi:generate and commit it", shown)
+			return refusal("openapi: %s doesn't exist: run openapi:generate and commit it", shown)
 		}
 		if err != nil {
 			return err
@@ -150,7 +152,7 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 		}
 		c.Line(firstDifference(current, document))
 
-		return fmt.Errorf("openapi: %s is out of date: run openapi:generate and commit it", shown)
+		return refusal("openapi: %s is out of date: run openapi:generate and commit it", shown)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -162,6 +164,14 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	c.Successf("Wrote %s.", shown)
 
 	return nil
+}
+
+// refusal returns the error of a run that did its work and found the
+// answer to be no, as --check does for a stale document. Laravel prints
+// the message and exits 1, as it does for any error, and doesn't log it
+// or send it to the application's Errors.Report as a failure.
+func refusal(format string, args ...any) error {
+	return &console.ExitError{Code: 1, Err: fmt.Errorf(format, args...)}
 }
 
 // firstDifference shows where the document on disk first differs from the

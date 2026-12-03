@@ -69,8 +69,8 @@ func TestTheCheckPassesWhileTheDocumentIsUpToDate(t *testing.T) {
 	client, root := shop(t)
 	path := filepath.Join(root, "docs/openapi.json")
 
-	client.Command("openapi:generate --check").AssertFailed().
-		AssertErrorOutputContains("docs/openapi.json doesn't exist: run openapi:generate and commit it")
+	client.Command("openapi:generate --check").AssertExitCode(1).
+		AssertErrorOutputContains("openapi: docs/openapi.json doesn't exist: run openapi:generate and commit it")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("the check wrote the document")
 	}
@@ -93,14 +93,33 @@ func TestTheCheckNamesTheFirstDifference(t *testing.T) {
 	stale := strings.Replace(string(current), `"title": "Shop"`, `"title": "Store"`, 1)
 	write(t, path, stale)
 
-	client.Command("openapi:generate --check").AssertFailed().
+	client.Command("openapi:generate --check").AssertExitCode(1).
 		AssertOutputContains("The first difference is at line 4:").
 		AssertOutputContains(`-     "title": "Store",`).
 		AssertOutputContains(`+     "title": "Shop",`).
-		AssertErrorOutputContains("docs/openapi.json is out of date: run openapi:generate and commit it")
+		AssertErrorOutputContains("openapi: docs/openapi.json is out of date: run openapi:generate and commit it")
 	if after, _ := os.ReadFile(path); string(after) != stale {
 		t.Error("the check rewrote the document")
 	}
+}
+
+// A check or a strict run that says no has done its work: the command
+// exits 1 with its message, and nothing is reported to the application's
+// error tracker, which would hear of it on every stale document in CI.
+func TestAFailedCheckIsAnAnswerAndNotAFault(t *testing.T) {
+	client, root := shopWithOrders(t)
+
+	client.Command("openapi:generate --check").AssertExitCode(1).
+		AssertErrorOutputContains("openapi: docs/openapi.json doesn't exist: run openapi:generate and commit it")
+	client.Command("openapi:generate --strict").AssertExitCode(1).
+		AssertErrorOutputContains("openapi: 1 part of the API couldn't be read from the source, and --strict allows none")
+
+	client.Command("openapi:generate").AssertSuccessful()
+	write(t, filepath.Join(root, "docs/openapi.json"), "{}\n")
+	client.Command("openapi:generate --check").AssertExitCode(1).
+		AssertErrorOutputContains("openapi: docs/openapi.json is out of date: run openapi:generate and commit it")
+
+	client.AssertNothingReported()
 }
 
 func TestStrictFailsOnAWarning(t *testing.T) {
@@ -109,7 +128,7 @@ func TestStrictFailsOnAWarning(t *testing.T) {
 	const warning = "GET /api/orders: the handler github.com/webville-dev/laravel-go-openapi_test.listOrders isn't in a package whose source could be read"
 	client.Command("openapi:generate --stdout").AssertSuccessful().AssertErrorOutputContains(warning).AssertOutputContains(`"/api/orders"`)
 
-	strict := client.Command("openapi:generate --strict").AssertFailed().
+	strict := client.Command("openapi:generate --strict").AssertExitCode(1).
 		AssertErrorOutputContains(warning).
 		AssertErrorOutputContains("1 part of the API couldn't be read from the source, and --strict allows none")
 	if strict.Stdout != "" {
