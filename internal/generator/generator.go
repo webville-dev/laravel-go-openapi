@@ -750,19 +750,29 @@ func (g *generator) undocumented(pos token.Pos, handler string) {
 }
 
 // operationID names an operation whose route has no name after its
-// handler, so app/handlers/posts.Index is "posts.index".
+// handler, so app/handlers/posts.Index is "posts.index". A handler with
+// type parameters is named without them: the route table has List[...]
+// and Box[...].Show, which are "posts.list" and "posts.box.show".
 func operationID(pkgPath, symbol string) string {
 	if pkgPath == "" || closure.MatchString(symbol) {
 		return ""
 	}
-	symbol = strings.NewReplacer("(", "", ")", "", "*", "").Replace(symbol)
-	parts := strings.Split(symbol, ".")
-	for i, part := range parts {
-		parts[i] = strings.ToLower(part[:1]) + part[1:]
+	symbol = strings.NewReplacer("(", "", ")", "", "*", "").Replace(typeArguments.ReplaceAllString(symbol, ""))
+	parts := []string{pkgPath[strings.LastIndex(pkgPath, "/")+1:]}
+	for part := range strings.SplitSeq(symbol, ".") {
+		// A symbol the runtime spells some other way may leave a segment
+		// empty, which names nothing.
+		if part != "" {
+			parts = append(parts, strings.ToLower(part[:1])+part[1:])
+		}
 	}
 
-	return pkgPath[strings.LastIndex(pkgPath, "/")+1:] + "." + strings.Join(parts, ".")
+	return strings.Join(parts, ".")
 }
+
+// typeArguments matches the type arguments in a handler's symbol, which
+// the runtime writes as [...] whatever they are.
+var typeArguments = regexp.MustCompile(`\[[^\]]*\]`)
 
 // tag groups the operation with the others its package handles, and
 // describes the group with the package's doc comment. Routes declared in
