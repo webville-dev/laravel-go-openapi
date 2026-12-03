@@ -141,7 +141,8 @@ two choices.
 | `r.Query[T]()`, `r.QueryInto(&x)` | One query parameter per field; slices as `name[]`; defaults from the struct literal passed in. See [Query parameters](#query-parameters) |
 | `auth.VerifyEmail(r)`, the `middleware.ValidateSignature` middleware | A required `signature` and an optional `expires` query parameter, and the 401 and 403 of a link that isn't valid |
 | `r.Page(n)`, `r.PageNamed(...)` | A `page` query parameter, or `cursor` when the handler returns a cursor paginator |
-| `r.PathInt("id")` | An integer path parameter |
+| `r.PathInt("id")` | An integer path parameter, and a 404 |
+| `strconv.Atoi(r.PathValue("id"))`, `strconv.ParseInt(..., 10, bits)`, `strconv.ParseUint(..., 10, bits)` | An integer path parameter of that size, also when a variable holds the text. Base 10 only. What a value that isn't a number answers is the handler's to say |
 | `model.FromRoute[M](r, "post")`, `{post:slug}`, `RouteKeyName()` | A path parameter with the bound column's type, and a 404 |
 
 ### Rules

@@ -388,6 +388,29 @@ func basic(t *types.Basic) *spec.Schema {
 	return &spec.Schema{}
 }
 
+// integer returns the schema of a whole number of bits bits, or of an int
+// when bits is 0. The sizes that have no format of their own are bounded
+// instead.
+func integer(bits int, unsigned bool) *spec.Schema {
+	schema := &spec.Schema{Type: "integer"}
+	switch {
+	case unsigned:
+		schema.Minimum = new(0.0)
+		if bits == 8 || bits == 16 || bits == 32 {
+			schema.Maximum = new(float64(uint64(1)<<bits - 1))
+		}
+	case bits == 8 || bits == 16:
+		schema.Minimum = new(-float64(int64(1) << (bits - 1)))
+		schema.Maximum = new(float64(int64(1)<<(bits-1) - 1))
+	case bits == 32:
+		schema.Format = "int32"
+	default:
+		schema.Format = "int64"
+	}
+
+	return schema
+}
+
 // constants returns the values of the constants declared with the type
 // t, in the order they are declared.
 func (g *generator) constants(t *types.Named) []*types.Const {

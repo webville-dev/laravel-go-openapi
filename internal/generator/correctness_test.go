@@ -117,3 +117,23 @@ func TestATypeWhoseNameIsTakenIsNamedWithItsPackage(t *testing.T) {
 		t.Errorf("the warnings are %+v, want the one clash, marked advisory", result.Warnings)
 	}
 }
+
+// A path parameter that the handler parses as a number is one, whether
+// r.PathInt or strconv reads it.
+func TestStrconvTypesAPathParameter(t *testing.T) {
+	const path = "/api/numbers/{wide}/{narrow}/{tiny}/{count}/{plain}/{hex}/{loose}"
+	doc := documentOf(t, generator.Config{}, get(path, "fixture/handlers/numbers.Show"))
+
+	for name, want := range map[string]map[string]any{
+		"wide":   {"type": "integer", "format": "int64"},
+		"narrow": {"type": "integer", "format": "int32"},
+		"tiny":   {"type": "integer", "minimum": -128, "maximum": 127},
+		"count":  {"type": "integer", "minimum": 0, "maximum": 65535},
+		"plain":  {"type": "integer", "format": "int64"},
+		"hex":    {"type": "string"},
+		"loose":  {"type": "string"},
+	} {
+		equal(t, name+"'s schema", doc.parameter(path, "get", name)["schema"], want)
+	}
+	doc.wantWarnings()
+}

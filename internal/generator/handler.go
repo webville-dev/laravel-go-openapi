@@ -510,6 +510,14 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 		if p := b.param(f, arg(0), "r.PathInt"); p != nil {
 			p.Schema = &spec.Schema{Type: "integer", Format: "int64"}
 		}
+	case "strconv.Atoi":
+		b.parsed(f, arg(0), 0, false)
+	case "strconv.ParseInt", "strconv.ParseUint":
+		// Only base 10 reads what a schema calls an integer.
+		base, _ := f.constInt(arg(1))
+		if bits, ok := f.constInt(arg(2)); ok && base == 10 {
+			b.parsed(f, arg(0), int(bits), key == "strconv.ParseUint")
+		}
 	case modelPkg + ".FromRoute", modelPkg + ".Builder.FromRoute":
 		b.bound(f, call, arg(1), nil)
 	case modelPkg + ".FromRouteBy", modelPkg + ".Builder.FromRouteBy":
@@ -814,6 +822,37 @@ func (b *builder) param(f *frame, expr ast.Expr, reader string) *spec.Parameter 
 	}
 
 	return p
+}
+
+// parsed documents a path parameter that the handler parses as an integer
+// of bits bits with strconv: text is r.PathValue("id"), or a variable that
+// holds it. What the handler answers when the text isn't a number is its
+// own to say.
+func (b *builder) parsed(f *frame, text ast.Expr, bits int, unsigned bool) {
+	if text == nil || b.errorsOnly {
+		return
+	}
+	text = ast.Unparen(text)
+	if id, ok := text.(*ast.Ident); ok {
+		if value := f.assigned[f.info().ObjectOf(id)]; value != nil {
+			text = ast.Unparen(value)
+		}
+	}
+	call, ok := text.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return
+	}
+	// web.Request has PathValue from the http.Request it embeds.
+	if fn := callee(f.info(), call); fn == nil || funcKey(fn) != "net/http.Request.PathValue" {
+		return
+	}
+	name, ok := constString(f.info(), call.Args[0])
+	if !ok {
+		return
+	}
+	if p := b.params[name]; p != nil {
+		p.Schema = integer(bits, unsigned)
+	}
 }
 
 // bound documents a path parameter that finds a model: its type is the
