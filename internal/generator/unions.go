@@ -304,6 +304,7 @@ func (g *generator) values(u *union, base *spec.Schema) *spec.Schema {
 // what oneOf asks, so when a value of one member could pass for another,
 // the union is written as anyOf and reported.
 func (g *generator) oneOf(u *union, m mode) *spec.Schema {
+	cuts := g.cuts
 	var schemas []*spec.Schema
 	for _, one := range u.members {
 		schemas = append(schemas, g.schema(one.t, m, u.d.pos))
@@ -314,6 +315,16 @@ func (g *generator) oneOf(u *union, m mode) *spec.Schema {
 		}
 
 		return schemas[0]
+	}
+	if g.cuts != cuts {
+		// A member came round to a type that is being built, which is
+		// reported, and accepts any value there: more than one schema
+		// can match.
+		if u.null {
+			schemas = append(schemas, &spec.Schema{Type: "null"})
+		}
+
+		return &spec.Schema{AnyOf: schemas}
 	}
 
 	overlap := ""
@@ -376,7 +387,19 @@ func (g *generator) alternatives(schemas []*spec.Schema) *spec.Schema {
 // Anything else might overlap: two lists, since an empty one is both; a
 // map of any keys; a schema that accepts any value or is itself a union.
 func (g *generator) disjoint(a, b *spec.Schema) bool {
+	return g.disjointAmong(a, b, map[[2]*spec.Schema]bool{})
+}
+
+// disjointAmong is disjoint for two schemas that are reached through the
+// pairs in compared. A struct can require a property of its own type, so
+// a pair can come round again: its answer then depends on itself, which
+// isn't sure, so the two might overlap.
+func (g *generator) disjointAmong(a, b *spec.Schema, compared map[[2]*spec.Schema]bool) bool {
 	a, b = g.deref(a), g.deref(b)
+	if compared[[2]*spec.Schema{a, b}] {
+		return false
+	}
+	compared[[2]*spec.Schema{a, b}] = true
 	typesA, typesB := jsonTypes(a), jsonTypes(b)
 	if typesA == nil || typesB == nil {
 		return false
@@ -406,7 +429,7 @@ func (g *generator) disjoint(a, b *spec.Schema) bool {
 		}
 		inA, _ := a.Properties.Get(name)
 		inB, _ := b.Properties.Get(name)
-		if inA != nil && inB != nil && g.disjoint(inA, inB) {
+		if inA != nil && inB != nil && g.disjointAmong(inA, inB, compared) {
 			return true
 		}
 	}

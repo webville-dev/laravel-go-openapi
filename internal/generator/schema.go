@@ -308,27 +308,8 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 		if paginated := g.paginator(t, m, at); paginated != nil {
 			return paginated
 		}
-		if schema, ok := g.declaredType(t, m); ok {
-			return schema
-		}
-		if schema := g.encoded(t, m, at); schema != nil {
-			return schema
-		}
 
-		switch u := t.Underlying().(type) {
-		case *types.Struct:
-			return g.component(t, u, m, at)
-		case *types.Basic:
-			if values := g.constants(t); len(values) > 0 {
-				return g.enum(t, u, values, at)
-			}
-		case *types.Interface:
-			g.warn(at, fmt.Sprintf("%s is an interface, so its JSON depends on the value: its schema accepts any value", typeName(t)))
-
-			return &spec.Schema{}
-		}
-
-		return g.schema(t.Underlying(), m, at)
+		return g.named(t, m, at)
 
 	case *types.Basic:
 		return basic(t)
@@ -338,12 +319,12 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 			return &spec.Schema{Type: "string", Format: "byte"}
 		}
 
-		return &spec.Schema{Type: "array", Items: g.schema(t.Elem(), m, at)}
+		return &spec.Schema{Type: "array", Items: g.held(t.Elem(), m, at)}
 
 	case *types.Array:
 		return &spec.Schema{
 			Type:     "array",
-			Items:    g.schema(t.Elem(), m, at),
+			Items:    g.held(t.Elem(), m, at),
 			MinItems: new(int(t.Len())),
 			MaxItems: new(int(t.Len())),
 		}
@@ -355,9 +336,12 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 			return &spec.Schema{Type: "object"}
 		}
 
-		return &spec.Schema{Type: "object", AdditionalProperties: g.schema(t.Elem(), m, at)}
+		return &spec.Schema{Type: "object", AdditionalProperties: g.held(t.Elem(), m, at)}
 
 	case *types.Struct:
+		g.shapes++
+		defer func() { g.shapes-- }()
+
 		return g.object(t, m, nil, "")
 
 	case *types.Interface:
@@ -370,6 +354,120 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 	}
 
 	return &spec.Schema{}
+}
+
+// held returns the schema of what a list or a map holds. It is schema,
+// one shape further in: see generator.named.
+func (g *generator) held(t types.Type, m mode, at token.Pos) *spec.Schema {
+	g.shapes++
+	defer func() { g.shapes-- }()
+
+	return g.schema(t, m, at)
+}
+
+// expansion is a named type whose schema is being built.
+type expansion struct {
+	// key is the type and the mode, as generator.names has them.
+	key string
+	// shapes is how many lists, maps, and structs the walk was inside
+	// when it came to the type.
+	shapes int
+	// name is the component the type became when it was found to hold
+	// itself, or "" while it hasn't been.
+	name string
+}
+
+// modePrefix starts a type's key in generator.names with the mode its
+// schema is of.
+var modePrefix = map[mode]string{response: "response:", request: "request:", bound: "bound:"}
+
+// named returns the schema of a named type that the generator reads into.
+//
+// A struct is a component, which is what lets it hold itself. Any other
+// named type is written out where it is used, and so one that holds
+// itself, as type Tree map[string]Tree does, would be written out without
+// end. The types being built are therefore kept, along the path from the
+// one that was asked for and no further: a type that is used twice isn't
+// one that holds itself.
+//
+// A type that comes round again with a list, a map, or a struct between
+// becomes a component, and is referred to where it came round, so its
+// JSON is still said exactly. One with nothing between, through pointers
+// or the types that //openapi:type names, has no JSON that anything says.
+// It is reported, and accepts any value there: a component of it would
+// refer to itself and say nothing more.
+func (g *generator) named(t *types.Named, m mode, at token.Pos) *spec.Schema {
+	key := modePrefix[m] + types.TypeString(t, nil)
+	if name, ok := g.names[key]; ok {
+		return spec.Ref(name)
+	}
+	for _, active := range g.expanding {
+		if active.key != key {
+			continue
+		}
+		if active.shapes == g.shapes {
+			g.cuts++
+			g.warn(at, fmt.Sprintf("%s comes round to itself with no list, map, or struct between, through pointers or //openapi:type alone, so nothing says what its JSON is: its schema accepts any value", typeName(t)))
+
+			return &spec.Schema{}
+		}
+		active.name = g.name(key, t)
+
+		return spec.Ref(active.name)
+	}
+
+	entry := &expansion{key: key, shapes: g.shapes}
+	g.expanding = append(g.expanding, entry)
+	schema := g.expand(t, m, at)
+	g.expanding = g.expanding[:len(g.expanding)-1]
+	if entry.name == "" {
+		return schema
+	}
+
+	component := *schema
+	if component.Description == "" {
+		component.Description = describe(g.docs[t.Obj().Pos()], t.Obj().Name())
+	}
+	g.schemas.Set(entry.name, &component)
+
+	return spec.Ref(entry.name)
+}
+
+// expand builds the schema of a named type: what its directives or its
+// own encoding give it, or else what its underlying type does.
+func (g *generator) expand(t *types.Named, m mode, at token.Pos) *spec.Schema {
+	if schema, ok := g.declaredType(t, m); ok {
+		return schema
+	}
+	if schema := g.encoded(t, m, at); schema != nil {
+		return schema
+	}
+
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		return g.component(t, u, m, at)
+	case *types.Basic:
+		if values := g.constants(t); len(values) > 0 {
+			return g.enum(t, u, values, at)
+		}
+	case *types.Interface:
+		g.warn(at, fmt.Sprintf("%s is an interface, so its JSON depends on the value: its schema accepts any value", typeName(t)))
+
+		return &spec.Schema{}
+	}
+
+	return g.schema(t.Underlying(), m, at)
+}
+
+// apart builds a schema that is a component of its own, which the types
+// being built on the way to it don't hold: one of them that is met inside
+// is read afresh, and ends at the component when it comes back to it.
+func (g *generator) apart(build func() *spec.Schema) *spec.Schema {
+	expanding := g.expanding
+	g.expanding = nil
+	defer func() { g.expanding = expanding }()
+
+	return build()
 }
 
 // encoded returns the schema of a type that encodes itself. A type that
@@ -681,7 +779,7 @@ func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token
 		// request as validating it.
 		m = request
 	}
-	key := map[mode]string{response: "response:", request: "request:", bound: "bound:"}[m] + types.TypeString(t, nil)
+	key := modePrefix[m] + types.TypeString(t, nil)
 	if name, ok := g.names[key]; ok {
 		return spec.Ref(name)
 	}
@@ -693,7 +791,7 @@ func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token
 	if m == request {
 		rules = g.rulesOf(t)
 	}
-	schema := g.object(st, m, rules, name)
+	schema := g.apart(func() *spec.Schema { return g.object(st, m, rules, name) })
 	schema.Description = describe(g.docs[t.Obj().Pos()], t.Obj().Name())
 	schema = g.annotate(schema, g.directives[t.Obj().Pos()], g.docs[t.Obj().Pos()], t.Obj().Name())
 	g.schemas.Set(name, schema)
@@ -955,7 +1053,8 @@ func (g *generator) paginator(t types.Type, m mode, at token.Pos) *spec.Schema {
 		schema.Properties.Set(name, property)
 		schema.Required = append(schema.Required, name)
 	}
-	data := &spec.Schema{Type: "array", Items: g.schema(item, m, at), Description: "The items on this page."}
+	items := g.apart(func() *spec.Schema { return g.schema(item, m, at) })
+	data := &spec.Schema{Type: "array", Items: items, Description: "The items on this page."}
 
 	switch kind {
 	case "Paginator":

@@ -185,6 +185,14 @@ type generator struct {
 	// the other way.
 	names map[string]string
 	taken map[string]string
+	// expanding are the named types whose schemas are being built, from
+	// the one that was asked for to the one the walk is in, and shapes is
+	// how many lists, maps, and structs the walk is inside. cuts counts
+	// the places where a type came round to itself with no shape between,
+	// and was left open. See generator.named.
+	expanding []*expansion
+	shapes    int
+	cuts      int
 	// rules caches what each type's Rules method says, read on first use.
 	rules map[*types.TypeName]*typeRules
 	// directives are the //openapi: comments, by the position of the name
