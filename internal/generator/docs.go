@@ -42,7 +42,7 @@ func summarize(text, name string) (summary, description string, deprecated bool)
 	} else {
 		kept = kept[1:]
 	}
-	kept = slicesDeleteEmpty(kept)
+	kept = nonEmpty(kept)
 
 	if rest, ok := strings.CutPrefix(summary, name+" "); ok {
 		summary = rest
@@ -76,10 +76,10 @@ func unwrap(paragraph string) string {
 	return out.String()
 }
 
-// slicesDeleteEmpty returns the items that aren't empty, in order, so that
+// nonEmpty returns the items that aren't empty, in order, so that
 // joining the parts of a description leaves no gap where one is missing.
 // It returns nil when none is left, and never changes items.
-func slicesDeleteEmpty(items []string) []string {
+func nonEmpty(items []string) []string {
 	var kept []string
 	for _, item := range items {
 		if item != "" {
@@ -99,7 +99,11 @@ func describe(text, name string) string {
 	if text == "" {
 		return ""
 	}
-	text = strings.Join(slicesMap(strings.Split(text, "\n\n"), unwrap), "\n\n")
+	paragraphs := strings.Split(text, "\n\n")
+	for i, paragraph := range paragraphs {
+		paragraphs[i] = unwrap(paragraph)
+	}
+	text = strings.Join(paragraphs, "\n\n")
 	rest, ok := strings.CutPrefix(text, name+" ")
 	if !ok || rest == "" {
 		return text
@@ -114,15 +118,6 @@ func describe(text, name string) string {
 	runes[0] = unicode.ToUpper(runes[0])
 
 	return string(runes)
-}
-
-func slicesMap(items []string, fn func(string) string) []string {
-	out := make([]string, len(items))
-	for i, item := range items {
-		out[i] = fn(item)
-	}
-
-	return out
 }
 
 // snake returns a Go name in Laravel's rule spelling, so "AlphaNum" is

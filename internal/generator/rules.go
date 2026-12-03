@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -981,7 +982,7 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 			} else {
 				out.XRules = append(out.XRules, lengthRule(lo, hi))
 			}
-			out.Description = strings.Join(slicesDeleteEmpty([]string{out.Description, lengthSentence(lo, hi)}), "\n\n")
+			out.Description = strings.Join(nonEmpty([]string{out.Description, lengthSentence(lo, hi)}), "\n\n")
 		}
 	}
 
@@ -1060,19 +1061,25 @@ func (g *generator) enumOf(schema *spec.Schema, rules *fieldRules) *spec.Schema 
 	return ref
 }
 
-// sameValues reports whether two lists hold the same values, in any order.
-// It compares the lengths and then looks for each value of a in b, which
-// is the same thing for lists without repeats, as an enum's are. Values
-// are compared with ==, so the integer 1 and the float 1.0 differ, and the
-// lists must hold what a constant can be: strings, numbers, and booleans.
+// sameValues reports whether two lists hold the same values, in any order,
+// each as many times. Values are compared as sameJSON compares them, by the
+// JSON the document will hold, so the integer 1 is the float 1.0 and the
+// decoded JSON number 1.
 func sameValues(a, b []any) bool {
 	if len(a) != len(b) {
 		return false
 	}
+	counts := make(map[string]int, len(a))
 	for _, value := range a {
-		if !slices.Contains(b, value) {
+		encoded, _ := json.Marshal(value)
+		counts[string(encoded)]++
+	}
+	for _, value := range b {
+		encoded, _ := json.Marshal(value)
+		if counts[string(encoded)] == 0 {
 			return false
 		}
+		counts[string(encoded)]--
 	}
 
 	return true

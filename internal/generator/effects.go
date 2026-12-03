@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -167,19 +168,11 @@ func (b *builder) secure(scheme string) {
 		b.g.security.Set("sessionAuth", &spec.SecurityScheme{
 			Type:        "apiKey",
 			In:          "cookie",
-			Name:        cmpOr(b.g.cfg.SessionCookie, "laravel_session"),
+			Name:        cmp.Or(b.g.cfg.SessionCookie, "laravel_session"),
 			Description: "The session cookie that logging in sets.",
 		})
 		b.op.Security = []map[string][]string{{"sessionAuth": {}}}
 	}
-}
-
-func cmpOr(value, fallback string) string {
-	if value != "" {
-		return value
-	}
-
-	return fallback
 }
 
 // signedParameters documents the query parameters of a signed URL, which

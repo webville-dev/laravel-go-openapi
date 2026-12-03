@@ -2,7 +2,6 @@ package generator
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -348,7 +347,7 @@ func deprecation(list []*directive, doc, description string) (string, bool) {
 	if d := first(list, "deprecated"); d != nil {
 		deprecated = true
 		if d.args != "" {
-			description = strings.Join(slicesDeleteEmpty([]string{description, "Deprecated: " + d.args}), "\n\n")
+			description = strings.Join(nonEmpty([]string{description, "Deprecated: " + d.args}), "\n\n")
 		}
 	}
 
@@ -674,7 +673,7 @@ func (b *builder) declare(list []declared) {
 			if media != "" {
 				out.content[media] = []*spec.Schema{schema}
 			}
-			out.reasons = slicesDeleteEmpty([]string{r.description})
+			out.reasons = nonEmpty([]string{r.description})
 			b.status[r.status] = out
 
 			continue
@@ -689,7 +688,7 @@ func (b *builder) declare(list []declared) {
 			switch {
 			case media == "" && len(out.content) == 0:
 				restates = true
-			case len(known) == 1 && sameSchema(known[0], schema):
+			case len(known) == 1 && sameJSON(known[0], schema):
 				restates = true
 			case len(known) == 0 && len(out.content) == 0 && media != "":
 				// The walk found the status and no body to go with it.
@@ -733,16 +732,6 @@ func (g *generator) bodies(out *outcome) string {
 	return strings.Join(names, " or ")
 }
 
-// sameSchema reports whether two schemas say the same, which is whether
-// they encode to the same JSON. Two references to one component are the
-// same; a reference and the component it names are not.
-func sameSchema(a, b *spec.Schema) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-
-	return string(x) == string(y)
-}
-
 // isOpenSchema reports whether a schema says nothing of the value: any
 // value, or an object with any properties.
 func isOpenSchema(schema *spec.Schema) bool {
@@ -752,5 +741,5 @@ func isOpenSchema(schema *spec.Schema) bool {
 		bare.Type = nil
 	}
 
-	return sameSchema(&bare, &spec.Schema{})
+	return sameJSON(&bare, &spec.Schema{})
 }

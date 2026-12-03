@@ -341,7 +341,7 @@ func (g *generator) oneOf(u *union, m mode) *spec.Schema {
 func (g *generator) passesFor(a, b *spec.Schema) bool {
 	a, b = g.deref(a), g.deref(b)
 	if a.Type != "object" || b.Type != "object" {
-		return sameSchema(a, b)
+		return sameJSON(a, b)
 	}
 	for _, name := range b.Required {
 		if _, ok := a.Properties.Get(name); !ok {
@@ -534,7 +534,9 @@ func subset(values, of []any) bool {
 }
 
 // sameJSON reports whether two values encode to the same JSON, which is
-// how the document will hold them. The callers pass constants and decoded
+// how the document will hold them. Two schemas are the same when they say
+// the same: two references to one component are, while a reference and
+// the component it names are not. The callers pass constants and decoded
 // JSON, which always encode: two values that don't would compare equal.
 func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
@@ -727,18 +729,25 @@ func withProse(schema, from *spec.Schema) *spec.Schema {
 }
 
 // lowerFirst returns text with its first byte in lower case, for the
-// middle of a sentence. text mustn't be empty, and is expected to start
-// with an ASCII letter.
+// middle of a sentence. text is expected to start with an ASCII letter;
+// an empty text is returned as it is.
 func lowerFirst(text string) string {
+	if text == "" {
+		return text
+	}
+
 	return strings.ToLower(text[:1]) + text[1:]
 }
 
 // indefinite returns noun after its article, capitalized to start a
-// sentence: "A Post", "An Order". The article goes by the first letter and
-// not by how the word is said, and only an upper-case vowel takes "An".
-// noun mustn't be empty.
+// sentence: "A Post", "An Order", "An integer". The article goes by the
+// first letter, in either case, and not by how the word is said. An empty
+// noun has no article.
 func indefinite(noun string) string {
-	if strings.ContainsRune("AEIOU", rune(noun[0])) {
+	if noun == "" {
+		return ""
+	}
+	if strings.ContainsRune("AEIOUaeiou", rune(noun[0])) {
 		return "An " + noun
 	}
 
@@ -776,7 +785,7 @@ func (g *generator) annotate(schema *spec.Schema, list []*directive, doc, what s
 			out.Examples = append(slices.Clone(out.Examples), value)
 		}
 	}
-	if sameSchema(&out, schema) {
+	if sameJSON(&out, schema) {
 		return schema
 	}
 

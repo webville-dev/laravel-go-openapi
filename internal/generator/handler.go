@@ -808,7 +808,7 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 			// type or fails a rule, and answers as if it wasn't sent. The
 			// schema still says which values mean something.
 			p.XLenient = true
-			p.Description = strings.Join(slicesDeleteEmpty([]string{p.Description, "Ignored when it isn't valid."}), "\n\n")
+			p.Description = strings.Join(nonEmpty([]string{p.Description, "Ignored when it isn't valid."}), "\n\n")
 		}
 		b.op.Parameters = append(b.op.Parameters, p)
 	}

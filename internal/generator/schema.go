@@ -495,7 +495,7 @@ func (g *generator) enum(t *types.Named, u *types.Basic, values []*types.Const, 
 	if schema.Type == "integer" {
 		schema.XEnumVarNames = enumNames(t.Obj().Name(), names)
 	}
-	schema.Description = strings.Join(slicesDeleteEmpty([]string{
+	schema.Description = strings.Join(nonEmpty([]string{
 		describe(g.docs[t.Obj().Pos()], t.Obj().Name()),
 		strings.Join(lines, "\n"),
 	}), "\n\n")
@@ -871,7 +871,7 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 
 	if doc := describe(g.docs[f.v.Pos()], f.v.Name()); doc != "" {
 		copied := *schema
-		copied.Description = strings.Join(slicesDeleteEmpty([]string{doc, schema.Description}), "\n\n")
+		copied.Description = strings.Join(nonEmpty([]string{doc, schema.Description}), "\n\n")
 		if schema.Ref != "" {
 			// The component has a description of its own.
 			copied.Description = doc
@@ -884,7 +884,7 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 			// The schema's own sentences, such as a length limit, follow
 			// the description that replaces the doc comment's.
 			own := strings.TrimPrefix(strings.TrimPrefix(schema.Description, describe(g.docs[f.v.Pos()], f.v.Name())), "\n\n")
-			annotated.Description = strings.Join(slicesDeleteEmpty([]string{text(described), own}), "\n\n")
+			annotated.Description = strings.Join(nonEmpty([]string{text(described), own}), "\n\n")
 			annotated.Description, _ = deprecation(list, "", annotated.Description)
 		}
 		schema = annotated

@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,4 +56,41 @@ func FuzzSplitMembers(f *testing.F) {
 			t.Errorf("splitMembers(%q) = %q, want %q", union, got, members)
 		}
 	})
+}
+
+func TestAWarningGivesATypeItsArticle(t *testing.T) {
+	for kind, want := range map[string]string{
+		"string":  "a string",
+		"number":  "a number",
+		"boolean": "a boolean",
+		"integer": "an integer",
+		"array":   "an array",
+		"object":  "an object",
+		"null":    "null",
+	} {
+		if got := indefiniteKind(kind); got != want {
+			t.Errorf("indefiniteKind(%q) = %q, want %q", kind, got, want)
+		}
+	}
+	if got := lowerFirst(indefinite("")); got != "" {
+		t.Errorf("an empty noun gives %q", got)
+	}
+}
+
+func TestSameValuesCountsRepeatsAndComparesAsJSON(t *testing.T) {
+	cases := []struct {
+		a, b []any
+		want bool
+	}{
+		{[]any{"a", "b"}, []any{"b", "a"}, true},
+		{[]any{1, 1, 2}, []any{1, 2, 2}, false},
+		{[]any{int64(1), 2.0}, []any{2, json.Number("1")}, true},
+		{[]any{"1"}, []any{1}, false},
+		{[]any{"a"}, []any{"a", "b"}, false},
+	}
+	for _, tc := range cases {
+		if got := sameValues(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameValues(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
 }
