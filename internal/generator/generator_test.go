@@ -44,6 +44,8 @@ var routes = []web.Route{
 		URI: "/api/tickets/{ticket:id}/files", Methods: []string{"POST"}, Handler: "fixture/handlers/files.Store", JSON: true,
 		Fields: map[string]string{"ticket": "id"},
 	},
+	{URI: "/api/trees", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/trees.Show", JSON: true},
+	{URI: "/api/trees/branches", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/trees.Branches", JSON: true},
 	{URI: "/api/anything", Handler: "fixture/routes.health", JSON: true},
 	{URI: "/api/{fallback...}", Handler: "go.laravel.com.notFound", JSON: true},
 }

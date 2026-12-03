@@ -69,6 +69,18 @@ type field struct {
 // fields returns the fields of st that JSON reads and writes, with the
 // fields of embedded structs among them, as encoding/json flattens them.
 func (g *generator) fields(st *types.Struct, m mode) []field {
+	return g.flatten(st, m, map[*types.Struct]bool{})
+}
+
+// flatten is fields for a struct that is reached through the embedded
+// structs in within. A struct that embeds itself, directly or through
+// another, adds nothing where it comes round again: its fields are
+// already there from the shallower place, which is the one that
+// encoding/json keeps.
+func (g *generator) flatten(st *types.Struct, m mode, within map[*types.Struct]bool) []field {
+	within[st] = true
+	defer delete(within, st)
+
 	var out []field
 	for i := range st.NumFields() {
 		v, tag := st.Field(i), reflect.StructTag(st.Tag(i))
@@ -84,7 +96,10 @@ func (g *generator) fields(st *types.Struct, m mode) []field {
 				t, pointer = ptr.Elem(), true
 			}
 			if inner, ok := t.Underlying().(*types.Struct); ok && !g.isScalar(t) {
-				for _, f := range g.fields(inner, m) {
+				if within[inner] {
+					continue
+				}
+				for _, f := range g.flatten(inner, m, within) {
 					f.optional = f.optional || pointer
 					out = append(out, f)
 				}

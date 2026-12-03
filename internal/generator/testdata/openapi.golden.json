@@ -23,6 +23,10 @@
     {
       "name": "Tickets",
       "description": "The requests for help that customers open."
+    },
+    {
+      "name": "Trees",
+      "description": "Answers with a struct that embeds a pointer to itself."
     }
   ],
   "paths": {
@@ -767,6 +771,48 @@
           }
         }
       }
+    },
+    "/api/trees": {
+      "get": {
+        "operationId": "trees.show",
+        "summary": "Answers with the root of a tree",
+        "tags": [
+          "Trees"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trees/branches": {
+      "get": {
+        "operationId": "trees.branches",
+        "summary": "Answers with a branch",
+        "tags": [
+          "Trees"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -791,6 +837,22 @@
         "required": [
           "street",
           "country"
+        ]
+      },
+      "Branch": {
+        "description": "Embeds a Leaf that embeds it back, so the cycle runs through two types. A Branch encodes as its label and the Leaf's size.",
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
         ]
       },
       "Dynamic": {
@@ -859,6 +921,18 @@
             "description": "The document's size in bytes.",
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Node": {
+        "description": "A node of a tree. encoding/json keeps a field from the shallowest place it finds it, so the embedded Node adds nothing: a Node encodes as its name alone.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
           }
         },
         "required": [
