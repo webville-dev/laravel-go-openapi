@@ -87,7 +87,8 @@ func (p *Package) showUI(r *web.Request) *web.Response {
 // showSpec serves the document as application/json: the embedded one, or
 // else the file that openapi:generate wrote, read from disk on each
 // request. It answers 404, with a message that says to run the command,
-// when neither is there, and 500 when the document can't be read.
+// when neither is there, and 500 when the document can't be read. Both
+// are JSON whatever the request accepts, as the document is.
 func (p *Package) showSpec(r *web.Request) *web.Response {
 	settings := p.settings.Load()
 
@@ -109,7 +110,7 @@ func (p *Package) showSpec(r *web.Request) *web.Response {
 		}).WithStatus(http.StatusNotFound)
 	}
 	if err != nil {
-		return web.Fail(err)
+		return web.Fail(&unreadable{cause: err})
 	}
 
 	res := web.Text("")
@@ -117,4 +118,31 @@ func (p *Package) showSpec(r *web.Request) *web.Response {
 	res.Header.Set("Content-Type", "application/json")
 
 	return res
+}
+
+// unreadable is the error of a document that is there and can't be read,
+// from the disk or from the application's [Options.Spec]. Laravel logs it
+// and reports it with its cause's text, and the visitor is told "Server
+// Error" and no more, unless the application is in debug mode.
+//
+// It doesn't unwrap to its cause. Laravel lets any error in the chain
+// choose the response's status, headers, and body, and an error of the
+// application's file system isn't one that was written to choose them for
+// this route.
+type unreadable struct {
+	cause error
+}
+
+// Error returns the cause's message, after what was being done.
+func (e *unreadable) Error() string { return "openapi: reading the document: " + e.cause.Error() }
+
+// StatusCode makes the response a 500, whatever the cause says of itself.
+func (e *unreadable) StatusCode() int { return http.StatusInternalServerError }
+
+// Respond renders the error as JSON, where Laravel would send a client
+// that didn't ask for JSON a page.
+func (e *unreadable) Respond(r *web.Request) *web.Response {
+	message := web.PublicMessage(r, e)
+
+	return web.JSON(map[string]string{"message": message}).WithStatus(e.StatusCode())
 }

@@ -1,7 +1,9 @@
 package openapi_test
 
 import (
+	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
+	"go.laravel.com/webtest"
 
 	openapi "github.com/webville-dev/laravel-go-openapi"
 )
@@ -162,6 +165,102 @@ func TestTheDocumentIsServedFromTheBinaryOrTheDisk(t *testing.T) {
 		client, _ := app(t, openapi.Options{}, nil)
 		client.Get("/docs/openapi.json").AssertNotFound().AssertJSONPath("message", "The OpenAPI document hasn't been generated. Run the openapi:generate command.")
 	})
+}
+
+// The document's route answers in JSON whoever asks, since its URL says
+// JSON: a browser's fetch and curl send no Accept header for it. A
+// document that isn't there is a 404 that says how to make one. One that
+// is there and can't be read is a 500 that says nothing of why, which is
+// reported instead.
+func TestTheDocumentsRouteFailsInJSON(t *testing.T) {
+	// asked sends the request as a client that asks for JSON does, and as
+	// one that doesn't.
+	asked := func(t *testing.T, client *laraveltest.Client, check func(t *testing.T, res *webtest.Response)) {
+		t.Helper()
+		t.Run("to a client that asks for JSON", func(t *testing.T) {
+			check(t, client.WithHeader("Accept", "application/json").Get("/docs/openapi.json"))
+		})
+		t.Run("to a client that asks for a page", func(t *testing.T) {
+			check(t, client.WithHeader("Accept", "text/html").Get("/docs/openapi.json"))
+		})
+	}
+	// unreadable is an application whose document is a directory.
+	unreadable := func(t *testing.T, options openapi.Options, debug bool) (*laraveltest.Client, string) {
+		t.Helper()
+
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "docs/openapi.json"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		return laraveltest.New(t, laravel.Options{
+			Packages: []laravel.Package{openapi.New(options)},
+			Configure: func(cfg *config.Config, _ *config.Env) {
+				cfg.App.BasePath, cfg.App.Debug = root, debug
+			},
+		}, laraveltest.Env(map[string]string{"DATABASE_URL": ""})), root
+	}
+
+	t.Run("not generated", func(t *testing.T) {
+		client, _ := app(t, openapi.Options{}, nil)
+		asked(t, client, func(t *testing.T, res *webtest.Response) {
+			res.AssertNotFound().AssertHeader("Content-Type", "application/json")
+			if want := `{"message":"The OpenAPI document hasn't been generated. Run the openapi:generate command."}`; res.Body != want {
+				t.Errorf("the body is %s, want %s", res.Body, want)
+			}
+		})
+	})
+
+	t.Run("unreadable", func(t *testing.T) {
+		client, root := unreadable(t, openapi.Options{}, false)
+		asked(t, client, func(t *testing.T, res *webtest.Response) {
+			res.AssertInternalServerError().AssertHeader("Content-Type", "application/json")
+			if want := `{"message":"Server Error"}`; res.Body != want {
+				t.Errorf("the body is %s, want %s", res.Body, want)
+			}
+			// The cause is for the log and the error tracker.
+			if len(res.Reported) != 1 || !strings.Contains(res.Reported[0].Error(), filepath.Join(root, "docs/openapi.json")+": is a directory") {
+				t.Errorf("the application reported %v, want the read's error", res.Reported)
+			}
+		})
+	})
+
+	t.Run("unreadable, in debug mode", func(t *testing.T) {
+		client, root := unreadable(t, openapi.Options{}, true)
+		asked(t, client, func(t *testing.T, res *webtest.Response) {
+			res.AssertInternalServerError().AssertHeader("Content-Type", "application/json")
+			if !strings.Contains(res.Body, "openapi: reading the document: ") || !strings.Contains(res.Body, root) {
+				t.Errorf("the body is %s, want the read's error", res.Body)
+			}
+		})
+	})
+
+	// An error of the application's own file system that chooses a status
+	// and a response, as Laravel lets an error do, is still the document
+	// failing to be read: a 500, and nothing of the error's.
+	t.Run("unreadable by the application's file system", func(t *testing.T) {
+		client, _ := unreadable(t, openapi.Options{Spec: lockedFS{}}, false)
+		asked(t, client, func(t *testing.T, res *webtest.Response) {
+			res.AssertInternalServerError().AssertHeader("Content-Type", "application/json")
+			if want := `{"message":"Server Error"}`; res.Body != want {
+				t.Errorf("the body is %s, want %s", res.Body, want)
+			}
+		})
+	})
+}
+
+// lockedFS is a file system whose every file fails to open with an error
+// that asks to be a 403 with a body of its own.
+type lockedFS struct{}
+
+func (lockedFS) Open(string) (fs.File, error) { return nil, lockedError{} }
+
+type lockedError struct{}
+
+func (lockedError) Error() string   { return "the vault at vault.internal:8200 is sealed" }
+func (lockedError) StatusCode() int { return http.StatusForbidden }
+func (lockedError) Respond(*web.Request) *web.Response {
+	return web.Text("the vault at vault.internal:8200 is sealed").WithStatus(http.StatusForbidden)
 }
 
 func TestThePackageSeesEveryRoute(t *testing.T) {
