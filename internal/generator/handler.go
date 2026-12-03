@@ -1128,7 +1128,7 @@ func (b *builder) finish(read bool) {
 			schemas := out.content[media]
 			schema := schemas[0]
 			if len(schemas) > 1 {
-				schema = &spec.Schema{OneOf: schemas}
+				schema = b.g.alternatives(schemas)
 			}
 			if res.Content == nil {
 				res.Content = spec.NewMap[*spec.MediaType]()

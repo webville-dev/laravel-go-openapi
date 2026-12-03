@@ -207,6 +207,14 @@ validation `{"message": "...", "errors": {"field": ["..."]}}`.
 A response with several causes, such as a 403 from both a policy and
 `RequireVerifiedEmail`, lists them in its description.
 
+**A status with several shapes lists them all.** A handler that answers
+200 with a `Summary` on one path and a `Detail` on another documents both.
+They are written as `oneOf` only when no response could match two of them:
+shapes of different JSON types, or structs that each require a property
+the other never has. Otherwise they are `anyOf`, since `oneOf` fails a
+value that matches twice: a `Detail` with every property a `Summary`
+requires, two lists (an empty one is both), or a map of any keys.
+
 **Only statements that can run are read.** A handler's body, and each
 helper's, is walked in order. A condition that is a constant, such as a
 helper's `if created` when it is called with `true`, chooses its branch, and

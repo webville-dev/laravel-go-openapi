@@ -333,6 +333,95 @@ func (g *generator) passesFor(a, b *spec.Schema) bool {
 	return true
 }
 
+// alternatives returns the schema of a body that is one of schemas, for a
+// status that the handler answers with more than one shape. oneOf fails a
+// value that matches two schemas, so it is written only when none can:
+// otherwise anyOf, which is true of every response.
+func (g *generator) alternatives(schemas []*spec.Schema) *spec.Schema {
+	for i, a := range schemas {
+		for _, b := range schemas[i+1:] {
+			if !g.disjoint(a, b) {
+				return &spec.Schema{AnyOf: schemas}
+			}
+		}
+	}
+
+	return &spec.Schema{OneOf: schemas}
+}
+
+// disjoint reports whether no value that the application writes could
+// match both a and b, which is what oneOf asks of its schemas. It is true
+// only where that is sure: the two are of different JSON types, or list
+// different values, or are objects that each require a property the other
+// never has, or that both require a property which is disjoint in turn.
+// Anything else might overlap: two lists, since an empty one is both; a
+// map of any keys; a schema that accepts any value or is itself a union.
+func (g *generator) disjoint(a, b *spec.Schema) bool {
+	a, b = g.deref(a), g.deref(b)
+	typesA, typesB := jsonTypes(a), jsonTypes(b)
+	if typesA == nil || typesB == nil {
+		return false
+	}
+	shared := slices.ContainsFunc(typesA, func(t string) bool {
+		return slices.Contains(typesB, t) || t == "integer" && slices.Contains(typesB, "number") || t == "number" && slices.Contains(typesB, "integer")
+	})
+	if !shared {
+		return true
+	}
+	if valuesA, valuesB := allowed(a), allowed(b); valuesA != nil && valuesB != nil {
+		return !slices.ContainsFunc(valuesA, func(value any) bool { return slices.Contains(valuesB, value) })
+	}
+	if a.Type != "object" || b.Type != "object" {
+		return false
+	}
+
+	// A struct writes only the properties it declares, so one that lacks a
+	// property the other requires never passes for it.
+	closed := func(s *spec.Schema) bool { return s.Properties.Len() > 0 && s.AdditionalProperties == nil }
+	if closed(a) && closed(b) && !g.passesFor(a, b) && !g.passesFor(b, a) {
+		return true
+	}
+	for _, name := range a.Required {
+		if !slices.Contains(b.Required, name) {
+			continue
+		}
+		inA, _ := a.Properties.Get(name)
+		inB, _ := b.Properties.Get(name)
+		if inA != nil && inB != nil && g.disjoint(inA, inB) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// jsonTypes returns the JSON types that a schema says its values are of,
+// or nil when it doesn't say or says it through other schemas.
+func jsonTypes(schema *spec.Schema) []string {
+	if schema.Ref != "" || schema.AllOf != nil || schema.AnyOf != nil || schema.OneOf != nil {
+		return nil
+	}
+
+	switch t := schema.Type.(type) {
+	case string:
+		return []string{t}
+	case []string:
+		return t
+	}
+
+	return nil
+}
+
+// allowed returns the values that a schema lists as the only ones it
+// takes, or nil when it takes others.
+func allowed(schema *spec.Schema) []any {
+	if schema.Const != nil {
+		return []any{schema.Const}
+	}
+
+	return schema.Enum
+}
+
 // deref returns the component that a reference names, or the schema.
 func (g *generator) deref(schema *spec.Schema) *spec.Schema {
 	if name, ok := strings.CutPrefix(schema.Ref, "#/components/schemas/"); ok {

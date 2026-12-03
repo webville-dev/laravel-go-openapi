@@ -212,3 +212,33 @@ func TestNamedRulesAreWrittenAsKeywords(t *testing.T) {
 	equal(t, "a response's sized integer", doc.schema("Reading", "properties", "drift"), map[string]any{"type": "integer", "minimum": -32768, "maximum": 32767})
 	doc.wantWarnings()
 }
+
+// oneOf asks that a value match exactly one schema, so it is only written
+// for shapes that no response can match two of. The rest are anyOf.
+func TestSeveralShapesOfOneStatusAreOneOfOnlyWhenTheyCantOverlap(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		get("/api/shapes/overlapping", "fixture/handlers/shapes.Overlapping"),
+		get("/api/shapes/apart", "fixture/handlers/shapes.Apart"),
+		get("/api/shapes/lists", "fixture/handlers/shapes.Lists"),
+		get("/api/shapes/kinds", "fixture/handlers/shapes.Kinds"),
+		get("/api/shapes/loose", "fixture/handlers/shapes.Loose"),
+	)
+
+	for path, want := range map[string]string{
+		// A Detail has every property that a Summary requires.
+		"/api/shapes/overlapping": "anyOf",
+		// Each requires a property the other never has.
+		"/api/shapes/apart": "oneOf",
+		// An empty list is a list of either.
+		"/api/shapes/lists": "anyOf",
+		// Text is never an object.
+		"/api/shapes/kinds": "oneOf",
+		// A map of any keys could hold a receipt's.
+		"/api/shapes/loose": "anyOf",
+	} {
+		schema, _ := doc.at("paths", path, "get", "responses", "200", "content", "application/json", "schema").(map[string]any)
+		if alternatives, _ := schema[want].([]any); len(schema) != 1 || len(alternatives) != 2 {
+			t.Errorf("%s answers with %v, want two schemas under %s", path, schema, want)
+		}
+	}
+}
