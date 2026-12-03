@@ -73,11 +73,11 @@ func (cmd *generate) Flags(flags *flag.FlagSet) {
 func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	root, err := filepath.Abs(config.From(ctx).App.BasePath)
 	if err != nil {
-		return err
+		return fmt.Errorf("openapi: finding the application's root: %w", err)
 	}
 	settings := cmd.pkg.settings.Load()
 	if settings == nil {
-		return errors.New("openapi: the package isn't installed: list openapi.New() in laravel.Options.Packages")
+		return errNotInstalled
 	}
 
 	report, err := cmd.pkg.Report(root)
@@ -143,7 +143,7 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 			return refusal("openapi: %s doesn't exist: run openapi:generate and commit it", shown)
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("openapi: reading %s: %w", shown, err)
 		}
 		if bytes.Equal(current, document) {
 			c.Successf("%s is up to date.", shown)
@@ -156,10 +156,10 @@ func (cmd *generate) Run(ctx context.Context, c *console.Console) error {
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return fmt.Errorf("openapi: creating the directory of %s: %w", shown, err)
 	}
 	if err := os.WriteFile(path, document, 0o644); err != nil {
-		return err
+		return fmt.Errorf("openapi: writing %s: %w", shown, err)
 	}
 	c.Successf("Wrote %s.", shown)
 

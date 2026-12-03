@@ -139,6 +139,39 @@ func TestStrictFailsOnAWarning(t *testing.T) {
 	}
 }
 
+// A file that can't be read or written is a failure, and its error says
+// which file and what the command was doing with it: the system's own
+// error names a path alone.
+func TestAFailureToReadOrWriteTheFileSaysWhatWasBeingDone(t *testing.T) {
+	t.Run("a directory that can't be made", func(t *testing.T) {
+		client, root := shop(t)
+		write(t, filepath.Join(root, "docs"), "a file where the directory would be")
+
+		client.Command("openapi:generate").AssertExitCode(1).
+			AssertErrorOutputContains("openapi: creating the directory of docs/openapi.json: ")
+	})
+
+	t.Run("a file that can't be checked", func(t *testing.T) {
+		client, root := shop(t)
+		if err := os.MkdirAll(filepath.Join(root, "docs/openapi.json"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("openapi:generate --check").AssertExitCode(1).
+			AssertErrorOutputContains("openapi: reading docs/openapi.json: ")
+	})
+
+	t.Run("a file that can't be written", func(t *testing.T) {
+		client, root := shop(t)
+		if err := os.MkdirAll(filepath.Join(root, "docs/openapi.json"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("openapi:generate").AssertExitCode(1).
+			AssertErrorOutputContains("openapi: writing docs/openapi.json: ")
+	})
+}
+
 // --undocumented is a report on the source: it lists the handlers without
 // a summary, and writes no document.
 func TestUndocumentedReportsWithoutWriting(t *testing.T) {

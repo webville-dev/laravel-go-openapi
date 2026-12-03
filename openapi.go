@@ -333,6 +333,10 @@ func (p *Package) Generate(dir string) (document []byte, warnings []string, err 
 	return report.Document, report.Warnings, nil
 }
 
+// errNotInstalled is the error of a Package that no application was built
+// with, from the command, [Package.Generate], and [Package.Report] alike.
+var errNotInstalled = errors.New("openapi: the package isn't installed in a running application: list openapi.New() in laravel.Options.Packages")
+
 // Report is a generated document with what it leaves out and how much of
 // the API has a summary. [Package.Report] returns one; it is what
 // openapi:generate prints from.
@@ -369,11 +373,12 @@ type Report struct {
 // Report reads the application's source in dir, as [Package.Generate]
 // does and at the same cost, and also reports how many operations have a
 // summary and which handlers have none. It returns an error where Generate
-// does. With a nil error, the Report is never nil.
+// does, and when the document can't be encoded as JSON. The Report is nil
+// with an error, never a part of one, and never nil without.
 func (p *Package) Report(dir string) (*Report, error) {
 	settings := p.settings.Load()
 	if settings == nil || p.router.Load() == nil {
-		return nil, errors.New("openapi: the package isn't installed in a running application: list openapi.New() in laravel.Options.Packages")
+		return nil, errNotInstalled
 	}
 
 	result, err := generator.Generate(generator.Config{
@@ -405,8 +410,11 @@ func (p *Package) Report(dir string) (*Report, error) {
 		report.Undocumented = append(report.Undocumented, handler.String())
 	}
 	report.Document, err = spec.Marshal(result.Document)
+	if err != nil {
+		return nil, fmt.Errorf("openapi: encoding the document: %w", err)
+	}
 
-	return report, err
+	return report, nil
 }
 
 // tags converts the Options' tags to the generator's, which can't import
