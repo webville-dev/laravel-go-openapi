@@ -717,7 +717,7 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 		// A reference can't hold keywords of its own in every tool, so the
 		// rules sit beside it.
 		out = spec.Schema{AllOf: []*spec.Schema{schema}}
-		if component := g.referenced(schema); component != nil && rules.enum != nil && component.Enum != nil {
+		if component := g.deref(schema); rules.enum != nil && component.Enum != nil {
 			if sameValues(rules.enum, component.Enum) {
 				// In lists every value of the enum, as the component does.
 				narrowed := *rules
@@ -842,7 +842,7 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 	if rules.enum != nil {
 		out.Enum = rules.enum
 		out.XEnumVarNames = nil
-		if component := g.referenced(schema); component != nil && component.XEnumVarNames != nil {
+		if component := g.deref(schema); component.XEnumVarNames != nil {
 			// The values keep the names that the enum gives them.
 			for _, value := range rules.enum {
 				if i := slices.Index(component.Enum, value); i >= 0 {
@@ -865,17 +865,6 @@ func (g *generator) constrain(schema *spec.Schema, t types.Type, rules *fieldRul
 	}
 
 	return &out
-}
-
-// referenced returns the component that schema refers to, or nil when it
-// refers to none.
-func (g *generator) referenced(schema *spec.Schema) *spec.Schema {
-	if schema.Ref == "" {
-		return nil
-	}
-	component, _ := g.schemas.Get(strings.TrimPrefix(schema.Ref, "#/components/schemas/"))
-
-	return component
 }
 
 // constrainString applies the rules of a string field.
