@@ -127,6 +127,65 @@ func Nested(r *web.Request) *web.Response {
 
 func fail(err error) *web.Response { return web.Fail(err) }
 
+// Rendered writes the lookup's error into a new one as text. The new
+// error doesn't wrap it, so nothing knows it for a missing row.
+func Rendered(r *web.Request) *web.Response {
+	ticket, err := first(r)
+	if err != nil {
+		return web.Fail(fmt.Errorf("finding the ticket: %v", err))
+	}
+
+	return web.JSON(ticket.Subject)
+}
+
+// Indexed wraps the lookup's error, which its verb picks by number.
+func Indexed(r *web.Request) *web.Response {
+	ticket, err := first(r)
+	if err != nil {
+		return web.Fail(fmt.Errorf("%[2]w: ticket %[1]d", 7, err))
+	}
+
+	return web.JSON(ticket.Subject)
+}
+
+// Padded wraps the lookup's error after a verb whose width is an operand
+// too.
+func Padded(r *web.Request) *web.Response {
+	ticket, err := first(r)
+	if err != nil {
+		return web.Fail(fmt.Errorf("ticket %*d%%: %w", 6, 7, err))
+	}
+
+	return web.JSON(ticket.Subject)
+}
+
+// Mixed wraps the error of saving, and writes the lookup's as text.
+func Mixed(r *web.Request) *web.Response {
+	ticket, err := first(r)
+	if err != nil {
+		saved := model.Save(r, &ticket)
+
+		return web.Fail(fmt.Errorf("saving a new ticket: %w (after %v)", saved, err))
+	}
+
+	return web.JSON(ticket.Subject)
+}
+
+// Formatted wraps the lookup's error, or doesn't: its format is chosen
+// when the request arrives.
+func Formatted(r *web.Request) *web.Response {
+	format := "finding the ticket: %v"
+	if r.URL.Query().Has("wrap") {
+		format = "finding the ticket: %w"
+	}
+	ticket, err := first(r)
+	if err != nil {
+		return web.Fail(fmt.Errorf(format, err))
+	}
+
+	return web.JSON(ticket.Subject)
+}
+
 // Uninvoked declares a lookup that it never passes its error on from.
 func Uninvoked(r *web.Request) *web.Response {
 	find := func() error {

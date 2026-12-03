@@ -223,7 +223,9 @@ that made it: through assignments, `fmt.Errorf("...: %w", err)`,
 `errors.Join`, a helper's return, and the callback of `db.Transaction`. The
 404 is dropped on a path where the code has handled the miss, by
 `db.IsNotFound(err)`, `errors.Is(err, sql.ErrNoRows)`, or `errors.As` for
-`*db.NotFoundError`.
+`*db.NotFoundError`. An error that `fmt.Errorf` writes with `%v` or `%s`
+is text in the new one and not wrapped by it, so it carries no 404; only
+the operand of a `%w` does.
 
 ### Middleware
 

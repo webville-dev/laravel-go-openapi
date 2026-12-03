@@ -3,11 +3,14 @@ package generator
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
@@ -265,8 +268,12 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 
 		return nil, true
 
-	case key == "fmt.Errorf" || key == "errors.Join":
+	case key == "fmt.Errorf":
 		// An error that wraps another answers as the one it wraps does.
+		return last(b.wrapped(f, call)), true
+
+	case key == "errors.Join":
+		// An error that joins others answers as any of them does.
 		var held causes
 		for _, one := range call.Args {
 			if isError(f.info().TypeOf(one)) {
@@ -287,6 +294,125 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 	}
 
 	return nil, false
+}
+
+// wrapped returns what the errors that a call of fmt.Errorf wraps answer
+// with. Only the operand of a %w is wrapped: an error written with %v or
+// %s is text in the new error, which errors.Is and Laravel see nothing
+// of, so the response it would have answered with isn't one the new error
+// answers with.
+//
+// A format that isn't a constant doesn't say which operands it wraps, so
+// none is read as wrapped, and an operand that would have answered with
+// something is a warning.
+func (b *builder) wrapped(f *frame, call *ast.CallExpr) causes {
+	if len(call.Args) == 0 {
+		return nil
+	}
+	operands := call.Args[1:]
+
+	format := f.constant(call.Args[0])
+	if format == nil || format.Kind() != constant.String || call.Ellipsis.IsValid() {
+		for _, one := range operands {
+			if isError(f.info().TypeOf(one)) && len(f.causesOf(one)) > 0 {
+				b.g.warn(call.Pos(), "the format isn't a constant, so the errors it wraps can't be read: the responses they answer with aren't documented")
+				break
+			}
+		}
+
+		return nil
+	}
+
+	var held causes
+	for _, i := range wrappedOperands(constant.StringVal(format)) {
+		if i < len(operands) && isError(f.info().TypeOf(operands[i])) {
+			held = held.with(f.causesOf(operands[i])...)
+		}
+	}
+
+	return held
+}
+
+// wrappedOperands returns which operands of a format its %w verbs take,
+// counted from 0 for the first after the format. It counts as the fmt
+// package does: a * for a width or a precision takes an operand, an
+// index such as %[2]w chooses one, and %% takes none.
+func wrappedOperands(format string) []int {
+	var wrapped []int
+	next := 0
+	for i := 0; i < len(format); {
+		if format[i] != '%' {
+			i++
+			continue
+		}
+		i++
+
+		// index reads an operand's index, [n], and reports whether what
+		// is there is one that fmt accepts.
+		index := func() bool {
+			if i >= len(format) || format[i] != '[' {
+				return true
+			}
+			end := strings.IndexByte(format[i:], ']')
+			if end < 0 {
+				i = len(format)
+
+				return false
+			}
+			n, err := strconv.Atoi(format[i+1 : i+end])
+			i += end + 1
+			if err != nil || n < 1 {
+				return false
+			}
+			next = n - 1
+
+			return true
+		}
+		// number reads a width or a precision: digits, or a * that takes
+		// an operand.
+		number := func() {
+			if i < len(format) && format[i] == '*' {
+				next++
+				i++
+
+				return
+			}
+			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+				i++
+			}
+		}
+
+		for i < len(format) && strings.IndexByte("+-# 0", format[i]) >= 0 {
+			i++
+		}
+		ok := index()
+		number()
+		if i < len(format) && format[i] == '.' {
+			i++
+			ok = index() && ok
+			number()
+		}
+		ok = index() && ok
+		if i >= len(format) {
+			break
+		}
+
+		verb, size := utf8.DecodeRuneInString(format[i:])
+		i += size
+		switch {
+		case verb == '%':
+			// A percent sign, which takes no operand.
+		case !ok:
+			// fmt prints BADINDEX for the verb, and wraps nothing with it.
+		default:
+			if verb == 'w' {
+				wrapped = append(wrapped, next)
+			}
+			next++
+		}
+	}
+
+	return wrapped
 }
 
 // missingTest returns the error variable that call tests for being the

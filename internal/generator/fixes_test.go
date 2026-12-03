@@ -266,6 +266,12 @@ func TestAMissingRowIsA404WhereItFailsTheRequest(t *testing.T) {
 		{"Replaced", []string{"200"}},
 		{"Transacted", []string{"204", "404", "409"}},
 		{"Nested", []string{"200", "404"}},
+		// Only %w wraps: an error written with %v is text in the new one.
+		{"Rendered", []string{"200"}},
+		{"Indexed", []string{"200", "404"}},
+		{"Padded", []string{"200", "404"}},
+		{"Mixed", []string{"200"}},
+		{"Formatted", []string{"200"}},
 		{"Uninvoked", []string{"204"}},
 		{"Found", []string{"200"}},
 		{"Hidden", []string{"204", "403", "404", "410"}},
@@ -282,7 +288,7 @@ func TestAMissingRowIsA404WhereItFailsTheRequest(t *testing.T) {
 		equal(t, tc.handler+"'s statuses", doc.statuses("/api/lookups/"+tc.handler, "get"), tc.want)
 	}
 	equal(t, "the 404's body", doc.at("paths", "/api/lookups/Fails", "get", "responses", "404", "content", "application/json", "schema", "$ref"), "#/components/schemas/Error")
-	doc.wantWarnings()
+	doc.wantWarnings("handlers/lookups/lookups.go:183: GET /api/lookups/Formatted: the format isn't a constant, so the errors it wraps can't be read: the responses they answer with aren't documented")
 }
 
 func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
