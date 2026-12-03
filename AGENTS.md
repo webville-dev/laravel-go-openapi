@@ -28,6 +28,7 @@
 - First goroutine or `t.Parallel` → add `-race` back to the Makefile's test targets.
 - Output changed on purpose → `make golden`, then explain every changed line; a changed document gets a CHANGELOG entry. Example's document → `make generate`.
 - Touched `regex.go` or the union parser → `make fuzz`.
+- Test reads a checked-out file or an OS error → it must pass on Windows too: no `\n`-anchored matches, and compare errors with what the system's own call returns.
 - Settle "does this crash" and "is this fixed" by running a reproduction, not by reading.
 
 ## Commands

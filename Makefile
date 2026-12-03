@@ -38,6 +38,11 @@ audit/example:
 	cd example && go mod tidy -diff
 	cd example && go vet ./...
 	cd example && $(TOOL) golangci-lint run ./...
+	@$(MAKE) --no-print-directory generate/check
+
+## generate/check: check the example's committed document is what the generator writes now
+.PHONY: generate/check
+generate/check:
 	cd example && go run . openapi:generate --check --strict
 
 ## vuln: check the package's dependencies for known vulnerabilities

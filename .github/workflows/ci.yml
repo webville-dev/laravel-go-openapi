@@ -67,3 +67,30 @@ jobs:
         run: make vuln
       - name: newest go.laravel.com
         run: make test/latest
+
+  # Windows checks files out with CRLF line endings and words its errors
+  # differently. The tests and the example's document have to come out the
+  # same there. Weekly, because a Windows run is about a minute slower.
+  windows:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            example/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: test
+        run: make test
+      - name: example document
+        run: make generate/check

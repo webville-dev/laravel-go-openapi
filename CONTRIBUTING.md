@@ -329,6 +329,10 @@ four golden files pin the whole document and every warning.
   tested with a cycle and with a type used twice.
 - **Patterns** are compiled in Node with the `u` flag as well as in Go. These
   tests skip when `node` is missing and fail when `CI` is set.
+- **Windows** checks files out with CRLF line endings and words its errors
+  its own way. A weekly CI job runs `make test` and `make generate/check`
+  there. A test doesn't match the `\n` of a checked-out file or an error's
+  text; it compares with what the system's own call returns.
 - **Fuzz tests** cover the regex translation and the union parser. Their
   seeds run in `make test`. Run `make fuzz` after touching either, and add
   any input it finds as a seed.
