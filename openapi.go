@@ -85,9 +85,8 @@ import (
 //
 // The page has no inline script or style, and puts the request's nonce on
 // its tags when the context has one, as Laravel's vite.WithCSPNonce sets
-// it, so it
-// works under a Content-Security-Policy without 'unsafe-inline' for
-// scripts. Scalar adds styles of its own that need 'unsafe-inline' in
+// it, so it works under a Content-Security-Policy without 'unsafe-inline'
+// for scripts. Scalar adds styles of its own that need 'unsafe-inline' in
 // style-src; Swagger UI needs nothing. Swagger UI's validator is off, so
 // the document's URL isn't sent to validator.swagger.io.
 type UI string
@@ -180,9 +179,9 @@ type Options struct {
 	// [Package.Register].
 	SpecPath string
 	// Middleware runs before the routes, the UI's files included, in order,
-	// such as to let only signed-in staff read the documentation. The routes are outside the
-	// web and API groups, so without any they run no middleware at all:
-	// no session, and no authentication.
+	// such as to let only signed-in staff read the documentation. The
+	// routes are outside the web and API groups, so without any they run
+	// no middleware at all: no session, and no authentication.
 	Middleware []web.Middleware
 	// Disabled leaves the routes out and keeps the command. The
 	// OPENAPI_DOCS variable of the application's environment, when set,
