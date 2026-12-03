@@ -257,8 +257,8 @@ func (g *generator) hasUpload(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Slice:
 		return g.hasUpload(u.Elem(), seen)
 	case *types.Struct:
-		for i := range u.NumFields() {
-			if g.hasUpload(u.Field(i).Type(), seen) {
+		for field := range u.Fields() {
+			if g.hasUpload(field.Type(), seen) {
 				return true
 			}
 		}
@@ -407,8 +407,7 @@ func listed(constraint types.Type) []types.Type {
 	}
 
 	var terms []types.Type
-	for i := range union.Len() {
-		term := union.Term(i)
+	for term := range union.Terms() {
 		if term.Tilde() || types.IsInterface(term.Type()) {
 			return nil
 		}
@@ -714,30 +713,33 @@ func enumNames(typeName string, constants []string) []string {
 // the next has its package's name in front, as TeammembersChangeRole, then
 // as much of its package's path as tells it apart, then a number.
 func (g *generator) name(key string, t *types.Named) string {
-	base := t.Obj().Name()
+	var built strings.Builder
+	built.WriteString(t.Obj().Name())
 	if args := t.TypeArgs(); args != nil {
-		for i := range args.Len() {
-			inner, _ := strip(args.At(i))
+		for arg := range args.Types() {
+			inner, _ := strip(arg)
 			// Envelope[[]Ticket] is EnvelopeTicketList, apart from
 			// Envelope[Ticket]'s EnvelopeTicket.
-			list := ""
+			lists := 0
 			for {
 				slice, ok := inner.Underlying().(*types.Slice)
 				if _, named := inner.(*types.Named); !ok || named {
 					break
 				}
 				inner, _ = strip(slice.Elem())
-				list += "List"
+				lists++
 			}
-			base += exportedName(typeName(inner)) + list
+			built.WriteString(exportedName(typeName(inner)))
+			built.WriteString(strings.Repeat("List", lists))
 		}
 	}
 
 	mode, id, _ := strings.Cut(key, ":")
 	if mode == "bound" {
 		// The validated form has the type's name, whichever is read first.
-		base += "Unvalidated"
+		built.WriteString("Unvalidated")
 	}
+	base := built.String()
 	free := func(candidate string) (string, bool) {
 		holder, taken := g.taken[candidate]
 		if !taken {
@@ -776,7 +778,7 @@ func (g *generator) name(key string, t *types.Named) string {
 	if pkg := t.Obj().Pkg(); pkg != nil {
 		segments := strings.Split(pkg.Path(), "/")
 		segments[len(segments)-1] = pkg.Name()
-		for i := len(segments) - 1; i >= 0; i-- {
+		for i := range slices.Backward(segments) {
 			if name, ok := free(pascal(strings.Join(segments[i:], "/")) + base); ok {
 				return fallback(name)
 			}
@@ -881,8 +883,8 @@ func (g *generator) ruled(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Map:
 		return g.ruled(u.Elem(), seen)
 	case *types.Struct:
-		for i := range u.NumFields() {
-			if g.ruled(u.Field(i).Type(), seen) {
+		for field := range u.Fields() {
+			if g.ruled(field.Type(), seen) {
 				return true
 			}
 		}

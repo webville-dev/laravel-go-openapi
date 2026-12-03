@@ -710,8 +710,8 @@ func parameterized(t types.Type) bool {
 	case *types.Map:
 		return parameterized(t.Key()) || parameterized(t.Elem())
 	case *types.Named:
-		for i := range t.TypeArgs().Len() {
-			if parameterized(t.TypeArgs().At(i)) {
+		for arg := range t.TypeArgs().Types() {
+			if parameterized(arg) {
 				return true
 			}
 		}
@@ -983,9 +983,9 @@ func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypePar
 	}
 
 	var names []string
-	for i := range params.Len() {
-		g.unbound[params.At(i)] = true
-		names = append(names, params.At(i).Obj().Name())
+	for tparam := range params.TypeParams() {
+		g.unbound[tparam] = true
+		names = append(names, tparam.Obj().Name())
 	}
 	found := "the application's source never uses it with its type arguments"
 	if len(uses) > 0 {

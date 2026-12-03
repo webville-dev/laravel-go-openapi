@@ -28,7 +28,7 @@ func summarize(text, name string) (summary, description string, deprecated bool)
 	}
 
 	var kept []string
-	for _, paragraph := range strings.Split(text, "\n\n") {
+	for paragraph := range strings.SplitSeq(text, "\n\n") {
 		if strings.HasPrefix(paragraph, "Deprecated:") {
 			deprecated = true
 		}

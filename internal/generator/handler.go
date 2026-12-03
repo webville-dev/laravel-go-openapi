@@ -654,13 +654,13 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 // response or an error.
 func followed(fn *types.Func) bool {
 	sig := fn.Signature()
-	for i := range sig.Params().Len() {
-		if isNamed(sig.Params().At(i).Type(), webPkg, "Request") {
+	for v := range sig.Params().Variables() {
+		if isNamed(v.Type(), webPkg, "Request") {
 			return true
 		}
 	}
-	for i := range sig.Results().Len() {
-		t := sig.Results().At(i).Type()
+	for v := range sig.Results().Variables() {
+		t := v.Type()
 		if isNamed(t, webPkg, "Response") || isError(t) {
 			return true
 		}

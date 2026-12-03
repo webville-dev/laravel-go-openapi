@@ -124,7 +124,8 @@ func TestTheFixtureApplicationIsDocumented(t *testing.T) {
 
 	var warnings strings.Builder
 	for _, warning := range result.Warnings {
-		warnings.WriteString(warning.String() + "\n")
+		warnings.WriteString(warning.String())
+		warnings.WriteByte('\n')
 	}
 	golden(t, "warnings.golden.txt", warnings.String())
 }

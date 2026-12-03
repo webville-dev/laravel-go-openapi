@@ -7,6 +7,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -148,9 +149,7 @@ func (g *generator) collectRules(named *types.Named, into map[*types.Var]*fieldR
 	}
 	seen[named.Obj()] = true
 
-	for v, rule := range g.typeRules(named).fields {
-		into[v] = rule
-	}
+	maps.Copy(into, g.typeRules(named).fields)
 	if st, ok := named.Underlying().(*types.Struct); ok {
 		for i := range st.NumFields() {
 			if !st.Field(i).Embedded() {
@@ -173,8 +172,7 @@ func (g *generator) typeRules(named *types.Named) *typeRules {
 	g.rules[named.Obj()] = rules
 
 	origin := named.Origin()
-	for i := range origin.NumMethods() {
-		method := origin.Method(i)
+	for method := range origin.Methods() {
 		if method.Name() != "Rules" {
 			continue
 		}

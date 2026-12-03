@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 )
 
@@ -53,9 +54,7 @@ type state map[types.Object]causes
 // changes a causes in place.
 func (s state) clone() state {
 	out := make(state, len(s))
-	for obj, c := range s {
-		out[obj] = c
-	}
+	maps.Copy(out, s)
 
 	return out
 }
