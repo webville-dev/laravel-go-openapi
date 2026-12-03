@@ -9,6 +9,7 @@
 package generator
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"go/ast"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -234,13 +236,23 @@ type funcDecl struct {
 // be loaded or doesn't compile. A handler whose package has no source at
 // all, such as one a test registers, costs a warning for its own routes.
 //
+// A panic in the generator's own reading is a bug in this package, and
+// Generate returns it as an error too, with the route it was reading and
+// the stack, rather than let it end the caller's process. The whole run is
+// given up: the components are half built by then, so a document of the
+// other routes could say something wrong. A panic in cfg.Include is the
+// caller's own and isn't caught: Include is called before anything is
+// read.
+//
 // The Result depends on cfg, the routes, and the source alone, so the
 // same three always give the same document and the same warnings.
-func Generate(cfg Config, routes []web.Route) (*Result, error) {
+func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 	include := cfg.Include
 	if include == nil {
 		include = IsAPIRoute
 	}
+	// Include is the caller's code, so it runs before the recover below is
+	// deferred.
 	routes = slices.DeleteFunc(slices.Clone(routes), func(route web.Route) bool { return !include(route) })
 
 	g := &generator{
@@ -263,6 +275,11 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		describedBy:       map[string][]string{},
 		warned:            map[Warning]bool{},
 	}
+	defer func() {
+		if cause := recover(); cause != nil {
+			result, err = nil, g.bug(cause, debug.Stack())
+		}
+	}()
 	if err := g.load(routes); err != nil {
 		return nil, err
 	}
@@ -341,6 +358,21 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 	}
 
 	return &Result{Document: doc, Warnings: g.warnings, Coverage: g.coverage}, nil
+}
+
+// bug returns the error for a panic in the generator, with the value it
+// panicked with and the stack of the goroutine, which is the one that
+// panicked. It names the route being read, when there is one, since the
+// stack says where the generator failed and not which of the
+// application's handlers it failed on.
+func (g *generator) bug(cause any, stack []byte) error {
+	reading := "the application's source"
+	if g.route != "" {
+		reading = g.route
+	}
+
+	return fmt.Errorf("openapi: the generator panicked while it read %s, which is a bug in laravel-go-openapi: report it with this stack: %v\n%s",
+		reading, cause, bytes.TrimRight(stack, "\n"))
 }
 
 // operationOf is an operation with the route and method it answers.

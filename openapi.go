@@ -320,7 +320,10 @@ func (p *Package) Routes() []web.Route {
 // about a second and needs the Go toolchain on the PATH. It returns an
 // error when no application has been built with the Package, or when the
 // source in dir can't be loaded. Source that doesn't compile is an error
-// too, rather than a document of the part that does.
+// too, rather than a document of the part that does. So is a panic in the
+// generator itself, which is a bug in this package: the error names the
+// route that was being read and ends with the stack, to report. A panic
+// in [Options.Include] is the application's own, and isn't caught.
 func (p *Package) Generate(dir string) (document []byte, warnings []string, err error) {
 	report, err := p.Report(dir)
 	if err != nil {
