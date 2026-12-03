@@ -27,6 +27,9 @@ type fieldRules struct {
 	// each holds the rules inside rule.Each, for a list's items.
 	each     *fieldRules
 	distinct bool
+	// confirmed marks a field that must match its <name>_confirmation,
+	// which the request sends and the form needn't declare.
+	confirmed bool
 	// extra are the rules that JSON Schema can't express.
 	extra []string
 	// unread are the warnings about rules that couldn't be read, which a
@@ -312,6 +315,10 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 			rules.distinct = true
 		case "Password":
 			rules.format = "password"
+			extra()
+		case "Confirmed":
+			// That the two match is still only said in x-rules.
+			rules.confirmed = true
 			extra()
 		case "Bail", "String", "File":
 			// These say nothing that the field's type doesn't.

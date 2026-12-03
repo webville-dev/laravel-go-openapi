@@ -157,6 +157,7 @@ Read from the AST of the form's `Rules()` method.
 | `Regex` | `pattern`, translated (see [Patterns](#patterns)) |
 | `MultipleOf` | `multipleOf` |
 | `Each(...)` | `items`; `Distinct` is `uniqueItems` |
+| `Confirmed` | A `<field>_confirmation` property beside the field, of the field's type and format, unless the form declares one. It is required when the field is; for an optional field its description says when it is read. That the two must match stays in `x-rules` |
 | `validation.Sometimes[T]` | Never required |
 | Pointer field | `type: [T, "null"]` |
 | `Unique`, `Exists`, `rule.Func`, `When`, custom rules, and anything else | Listed by name in `x-rules`, so the reader still sees them |

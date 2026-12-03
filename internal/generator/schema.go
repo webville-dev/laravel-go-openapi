@@ -577,16 +577,55 @@ func (g *generator) object(st *types.Struct, m mode, rules map[*types.Var]*field
 	if len(fields) > 0 {
 		schema.Properties = spec.NewMap[*spec.Schema]()
 	}
+	require := func(name string) {
+		if !slices.Contains(schema.Required, name) {
+			schema.Required = append(schema.Required, name)
+		}
+	}
+	declared := map[string]bool{}
+	for _, field := range fields {
+		declared[field.name] = true
+	}
 	for _, field := range fields {
 		property, required := g.property(field, m, rules)
 		schema.Properties.Set(field.name, property)
 		if required {
-			schema.Required = append(schema.Required, field.name)
+			require(field.name)
+		}
+
+		if rule := rules[field.v]; rule != nil && rule.confirmed {
+			name := field.name + "_confirmation"
+			// A confirmation that the form declares has its own schema.
+			if !declared[name] {
+				schema.Properties.Set(name, g.confirmation(field, rule, required))
+			}
+			if required {
+				require(name)
+			}
 		}
 	}
 	g.discriminate(schema, parent, fields, m)
 
 	return schema
+}
+
+// confirmation returns the schema of the <name>_confirmation that
+// rule.Confirmed reads beside the field f: a value of the field's type that
+// must equal it. Confirmed is skipped for a field that is missing, null, or
+// blank, so only a required field's confirmation is always read.
+func (g *generator) confirmation(f field, rules *fieldRules, required bool) *spec.Schema {
+	inner, _ := strip(f.v.Type())
+	schema := *g.schema(inner, request, f.v.Pos())
+	if kind(inner) == kindString && rules.format != "" {
+		schema.Format = rules.format
+	}
+
+	schema.Description = fmt.Sprintf("Must match `%s`.", f.name)
+	if !required {
+		schema.Description += fmt.Sprintf(" Required when `%s` has a value.", f.name)
+	}
+
+	return &schema
 }
 
 // property returns the schema of one field, and whether the field must be
