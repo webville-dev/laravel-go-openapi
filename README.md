@@ -189,7 +189,7 @@ rules that compare one field with another.
 | `web.Created(v)`, `web.NoContent()` | 201, 204 |
 | `.WithStatus(code)` | That status |
 | `web.Text`, `web.HTML`, `web.Redirect` | Their content types and statuses |
-| `web.File`, `web.Download`, `web.DiskFile`, `web.DiskDownload` | 200 with a binary body, and the 404 of a file that isn't there. The content type is that of a constant file name's extension, else `*/*` |
+| `web.File`, `web.Download`, `web.DiskFile`, `web.DiskDownload` | 200 with a binary body, and the 404 of a file that isn't there. The content type is that of a constant file name's extension, else `application/octet-stream`: client generators read that as bytes of any kind, and some drop a `*/*` response |
 | `web.Attachment`, `web.StreamDownload` | 200 with a binary body, typed the same way |
 | `web.Stream` | 200 with the content type that `WithHeader("Content-Type", ...)` sets, else `text/plain` |
 | `web.StreamJSON` | 200 with an array of the items' type |

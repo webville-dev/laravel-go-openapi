@@ -364,14 +364,14 @@ func TestFilesAndStreamsAreDocumented(t *testing.T) {
 		schema                 any
 		statuses               []string
 	}{
-		{"Stored", "200", "*/*", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
+		{"Stored", "200", "application/octet-stream", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
 		{"Inline", "203", "application/pdf", map[string]string{"type": "string", "format": "binary"}, []string{"203", "404"}},
 		{"Export", "200", "text/csv", map[string]string{"type": "string", "format": "binary"}, []string{"200"}},
 		{"Invoice", "200", "application/pdf", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
 		{"All", "200", "application/json", map[string]any{"type": "array", "items": map[string]string{"$ref": "#/components/schemas/File"}}, []string{"200"}},
 		{"Log", "200", "text/plain", map[string]string{"type": "string"}, []string{"200"}},
 		{"Events", "200", "text/event-stream", map[string]string{"type": "string"}, []string{"200"}},
-		{"Either", "200", "*/*", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
+		{"Either", "200", "application/octet-stream", map[string]string{"type": "string", "format": "binary"}, []string{"200", "404"}},
 	}
 
 	var routes []web.Route

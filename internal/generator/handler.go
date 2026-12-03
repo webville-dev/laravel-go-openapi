@@ -1006,8 +1006,11 @@ func (f *frame) named(expr ast.Expr) ast.Expr {
 
 // file documents a response that sends a file's bytes. Its content type is
 // the one the handler sets, or the type of a constant file name, or else
-// any type: a stored file is sent as whatever it is. missing marks a file
-// that is read when the response is sent, and answers 404 when it is gone.
+// application/octet-stream: a stored file is sent as whatever it is, and
+// that is the type of bytes nothing more is known of. It isn't */*, which
+// says the same and which openapi-python-client can't read: it leaves the
+// response out. missing marks a file that is read when the response is
+// sent, and answers 404 when it is gone.
 func (b *builder) file(f *frame, call *ast.CallExpr, name ast.Expr, missing bool) {
 	media := f.media[call]
 	if media == "" && name != nil {
@@ -1015,7 +1018,7 @@ func (b *builder) file(f *frame, call *ast.CallExpr, name ast.Expr, missing bool
 			media = fileTypes[strings.ToLower(path.Ext(value))]
 		}
 	}
-	b.respondWith(f, call, http.StatusOK, cmp.Or(media, "*/*"), &spec.Schema{Type: "string", Format: "binary"})
+	b.respondWith(f, call, http.StatusOK, cmp.Or(media, "application/octet-stream"), &spec.Schema{Type: "string", Format: "binary"})
 	if missing {
 		b.implied(http.StatusNotFound)
 	}
