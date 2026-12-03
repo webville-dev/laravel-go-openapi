@@ -867,6 +867,11 @@
           1,
           2,
           3
+        ],
+        "x-enum-varnames": [
+          "Low",
+          "Normal",
+          "High"
         ]
       },
       "Range": {
@@ -977,6 +982,10 @@
             "enum": [
               1,
               3
+            ],
+            "x-enum-varnames": [
+              "Low",
+              "High"
             ]
           },
           "quantity": {

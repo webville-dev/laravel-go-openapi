@@ -134,6 +134,9 @@ type Schema struct {
 	Type   any    `json:"type,omitempty"`
 	Format string `json:"format,omitempty"`
 	Enum   []any  `json:"enum,omitempty"`
+	// XEnumVarNames names an integer enum's values, in the order of Enum,
+	// for the client generators that would otherwise number them.
+	XEnumVarNames []string `json:"x-enum-varnames,omitempty"`
 	// Const is the one value the schema allows. A nil Const is left out.
 	Const any `json:"const,omitempty"`
 	// Default is the value a missing parameter takes. A nil Default is left

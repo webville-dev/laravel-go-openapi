@@ -37,3 +37,26 @@ func TestConfirmedDocumentsTheConfirmationField(t *testing.T) {
 		"The address again.\n\nMust be at most 254 characters, not counting surrounding whitespace.")
 	equal(t, "ChangeEmail's required fields", doc.schema("ChangeEmail", "required"), nil)
 }
+
+// An integer says nothing of what it means, so a client generator names
+// an integer enum's members NUMBER_0 or N0 unless the document gives the
+// constants' names.
+func TestIntegerEnumsNameTheirValues(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		get("/api/members/{member}", "fixture/handlers/levels.Show"),
+		post("/api/members/{member}/level", "fixture/handlers/levels.Update"),
+	)
+
+	// The type's name is left off, as the enum's own name already says it,
+	// and a second constant of a value doesn't list the value again.
+	equal(t, "Level's values", doc.schema("Level", "enum"), []int{0, 1, 2})
+	equal(t, "Level's names", doc.schema("Level", "x-enum-varnames"), []string{"Guest", "Member", "Admin"})
+	// A name can't start with a digit, so these are kept whole.
+	equal(t, "Tier's names", doc.schema("Tier", "x-enum-varnames"), []string{"Tier1", "Tier2"})
+	// A string's value is its own name.
+	equal(t, "Grade's names", doc.schema("Grade", "x-enum-varnames"), nil)
+
+	// The values a rule picks from the enum keep their names.
+	equal(t, "level's values", doc.schema("Promote", "properties", "level", "enum"), []int{1, 2})
+	equal(t, "level's names", doc.schema("Promote", "properties", "level", "x-enum-varnames"), []string{"Member", "Admin"})
+}

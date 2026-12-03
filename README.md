@@ -252,7 +252,7 @@ and reported.
 | `time.Time` | `string`, `format: date-time` |
 | `date.Date` | `string`, `format: date` |
 | `numeric.Decimal` | `string`, `format: decimal` |
-| A named type with constants | `enum`, as a component of its own |
+| A named type with constants | `enum`, as a component of its own. An integer enum also lists its constants' names as `x-enum-varnames`, without the type's name in front: `PriorityNone` is `None`, which orval writes as `Priority.None` and oapi-codegen, with `always-prefix-enum-values`, as `PriorityNone`. A name that would be empty, start with a digit, or repeat another is kept whole |
 | `db.JSON[T]` | T's schema |
 | `*db.Paginator[T]`, `SimplePaginator`, `CursorPaginator` | The shape their `MarshalJSON` writes (`data`, `current_page`, `next_page_url`, `per_page`, and so on), as a component such as `PostPaginator` |
 | Doc comments | An operation's summary and description; a schema's, property's, and package's (tag's) description. A `Deprecated:` paragraph marks an operation, schema, or property deprecated |

@@ -422,16 +422,22 @@ func (g *generator) enum(t *types.Named, u *types.Basic, values []*types.Const, 
 
 	schema := basic(u)
 	schema.Format = ""
-	var lines []string
+	var lines, names []string
 	for _, c := range values {
 		value, ok := constValue(c.Val())
-		if !ok {
+		// A second constant of a value, such as a default, isn't another
+		// value.
+		if !ok || slices.Contains(schema.Enum, value) {
 			continue
 		}
 		schema.Enum = append(schema.Enum, value)
+		names = append(names, c.Name())
 		if doc := describe(g.docs[c.Pos()], c.Name()); doc != "" {
 			lines = append(lines, fmt.Sprintf("- `%v`: %s", value, doc))
 		}
+	}
+	if schema.Type == "integer" {
+		schema.XEnumVarNames = enumNames(t.Obj().Name(), names)
 	}
 	schema.Description = strings.Join(slicesDeleteEmpty([]string{
 		describe(g.docs[t.Obj().Pos()], t.Obj().Name()),
@@ -440,6 +446,29 @@ func (g *generator) enum(t *types.Named, u *types.Basic, values []*types.Const, 
 	g.schemas.Set(name, schema)
 
 	return spec.Ref(name)
+}
+
+// enumNames returns the names of an enum's constants for a client to call
+// its values by: PriorityNone of Priority is None, since a client already
+// says Priority.None or prefixes the type's name itself. A constant keeps
+// its whole name when the rest isn't a name of its own, and all of them do
+// when two would share one.
+func enumNames(typeName string, constants []string) []string {
+	names := make([]string, len(constants))
+	for i, name := range constants {
+		names[i] = name
+		rest := strings.TrimLeft(strings.TrimPrefix(name, typeName), "_")
+		if rest != name && rest != "" && rest[0] >= 'A' && rest[0] <= 'Z' {
+			names[i] = rest
+		}
+	}
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			return constants
+		}
+	}
+
+	return names
 }
 
 // name reserves a component name for the type stored under key. Two types
