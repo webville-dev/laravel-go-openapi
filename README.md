@@ -588,6 +588,9 @@ table, and walks its body with `go/ast` and `go/types`.
 
 ## Development
 
+The decisions behind the package, and how a change is expected to fit
+them, are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 The commands are in the `Makefile`; `make help` lists them. They need only
 Go and `make`: the toolchain line in `go.mod` pins the Go version, which
 the `go` command downloads when it is older, and `tools/go.mod` pins
