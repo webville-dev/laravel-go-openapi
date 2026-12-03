@@ -20,6 +20,9 @@ import (
 	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
+// The import paths of Laravel's packages, which the names that funcKey
+// gives Laravel's functions start with. dbPkg and middlewarePkg are in
+// effects.go.
 const (
 	webPkg        = "go.laravel.com/web"
 	modelPkg      = "go.laravel.com/model"
@@ -35,7 +38,9 @@ const (
 
 // builder documents one operation from its handler.
 type builder struct {
-	g     *generator
+	g *generator
+	// route is the route being documented, and op the operation that the
+	// walk fills in for one of its methods.
 	route web.Route
 	op    *spec.Operation
 
@@ -68,13 +73,24 @@ type outcome struct {
 	implied bool
 }
 
+// paging is a handler's call of r.Page or r.PageNamed. Whether it reads
+// a page number or a cursor depends on the paginator the handler answers
+// with, which isn't known until the walk ends, so the call is kept and
+// pageParameter documents it then.
 type paging struct {
+	// name is the parameter's name, from a constant passed to PageNamed.
+	// It is "" for r.Page, and for a name that isn't a constant: the
+	// parameter is then named page or cursor, as the paginator is.
 	name string
+	// size is how many items a page holds, or 0 when the handler doesn't
+	// pass a constant.
 	size int64
 }
 
 // frame is one function being walked.
 type frame struct {
+	// decl is the function, or the one that a literal being walked is
+	// written in.
 	decl funcDecl
 	// args are the caller's arguments for the function's parameters, so a
 	// helper such as respond(value any) documents the value it was given.
@@ -115,11 +131,17 @@ type frame struct {
 	refined map[*ast.CallExpr]bool
 }
 
+// An argument is an expression that a caller passed for a parameter, with
+// the frame it is written in. Its names mean what they do in the caller,
+// not in the function being walked, so it is evaluated there: its type,
+// its constant value, and the caller's own arguments behind it.
 type argument struct {
 	expr ast.Expr
 	in   *frame
 }
 
+// info returns the type information of the package the function is in,
+// which is the only one that knows the function's expressions.
 func (f *frame) info() *types.Info { return f.decl.pkg.TypesInfo }
 
 // walk reads the body of a function for what it does with the request and
@@ -433,10 +455,17 @@ func funcKey(fn *types.Func) string {
 	return key + fn.Name()
 }
 
+// constInt returns the integer that expr is to the compiler: a literal, a
+// constant, or an expression of them. It reports false for anything else,
+// such as a variable that is assigned a constant once: frame.constInt
+// sees through those.
 func constInt(info *types.Info, expr ast.Expr) (int64, bool) {
 	return constInt64(info.Types[expr].Value)
 }
 
+// constInt64 returns a constant as an int64. It reports false for no
+// constant, for one that isn't an integer, such as 1.0, and for one that
+// an int64 can't hold.
 func constInt64(value constant.Value) (int64, bool) {
 	if value == nil || value.Kind() != constant.Int {
 		return 0, false
@@ -445,6 +474,9 @@ func constInt64(value constant.Value) (int64, bool) {
 	return constant.Int64Val(value)
 }
 
+// constString returns the string that expr is to the compiler: a literal,
+// a constant, or a concatenation of them. It reports false for anything
+// else, which callers must tell from a constant "".
 func constString(info *types.Info, expr ast.Expr) (string, bool) {
 	value := info.Types[expr].Value
 	if value == nil || value.Kind() != constant.String {
@@ -719,6 +751,10 @@ func (b *builder) body(t types.Type, at token.Pos, validated bool) {
 	b.op.RequestBody = &spec.RequestBody{Required: true, Content: content}
 }
 
+// hasMethod reports whether a value of type t, or a pointer to one, has
+// the method name, declared on the type or promoted from a field it
+// embeds. t is the type and not a pointer to it. An unexported name is
+// never found, and a field of that name isn't a method.
 func hasMethod(t types.Type, name string) bool {
 	obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(t), true, nil, name)
 	_, ok := obj.(*types.Func)
@@ -791,6 +827,10 @@ func anyText(schema *spec.Schema) bool {
 	return string(a) == string(b)
 }
 
+// paginate records the handler's call of r.Page or r.PageNamed, for
+// finish to document as a query parameter. size is the argument that says
+// how many items a page holds, or nil. A later call replaces an earlier
+// one, and a middleware's call is ignored: the parameter is the handler's.
 func (b *builder) paginate(f *frame, name string, size ast.Expr) {
 	if b.errorsOnly {
 		return
@@ -1055,6 +1095,14 @@ func (b *builder) implied(status int, reason ...string) {
 	out.because(status, reason...)
 }
 
+// outcome returns the responses of status for the caller to add to,
+// making them the first time. implied says whether the caller is the
+// framework answering on the handler's behalf.
+//
+// A response the handler builds replaces the implied ones of its status,
+// bodies and all, and keeps their reasons, since whatever answered the
+// status before still does. An implied response joins what is already
+// there, and never replaces it.
 func (b *builder) outcome(status int, implied bool) *outcome {
 	out := b.status[status]
 	if out == nil || (out.implied && !implied) {
@@ -1097,6 +1145,9 @@ func message(format string) string {
 	})
 }
 
+// descriptions are the usual reasons for the statuses that Laravel answers
+// with on its own, for a cause that gives none. A status that isn't here
+// is described by its HTTP status text.
 var descriptions = map[int]string{
 	http.StatusBadRequest:          "A required query parameter is missing or invalid.",
 	http.StatusUnauthorized:        "The request isn't authenticated.",

@@ -21,12 +21,18 @@ type fieldRules struct {
 	// measure the field by its type.
 	min, max   *float64
 	multipleOf *float64
-	enum       []any
+	// enum are the values that In allows, and not the ones that NotIn
+	// refuses. Nil is no such rule, or one whose values couldn't be read.
+	enum []any
 	// enumOf is the named type that In's values are of, as Plan is for
 	// In(PlanFree, PlanPro), or nil when they are of a plain type.
-	enumOf   *types.Named
-	not      []any
-	format   string
+	enumOf *types.Named
+	not    []any
+	// format is the format of the rules that are always written as one,
+	// such as Email and UUID. The last of them wins.
+	format string
+	// patterns are the field's own Regex rules, translated, in the order
+	// they are written. They come before any pattern in text.
 	patterns []string
 	// filled marks a field that can't be empty when it is sent, and
 	// present one that must be sent, empty or not.
@@ -40,7 +46,8 @@ type fieldRules struct {
 	// requiredKeys and allowedKeys are the keys a map must and may have.
 	requiredKeys, allowedKeys []string
 	// each holds the rules inside rule.Each, for a list's items.
-	each     *fieldRules
+	each *fieldRules
+	// distinct marks a list whose items must all differ.
 	distinct bool
 	// confirmed marks a field that must match its <name>_confirmation,
 	// which the request sends and the form needn't declare.
@@ -59,7 +66,11 @@ type fieldRules struct {
 // format, or beside another pattern, since two patterns need an allOf that
 // client generators such as orval can't read.
 type textRule struct {
-	name                      string
+	// name is the rule as x-rules lists it when its keyword can't be
+	// written.
+	name string
+	// format, pattern, and encoding are the keyword's value. One of them
+	// is set.
 	format, pattern, encoding string
 }
 
@@ -84,6 +95,11 @@ var namedFormats = map[string]string{
 	"DateTime": "date-time",
 }
 
+// unread is a warning about a rule that couldn't be read. It is held with
+// the field's rules and not reported at once, because a directive on the
+// field may say what the rule couldn't: report gives the warning the first
+// time the field is documented, and a field that a directive describes
+// drops it.
 type unread struct {
 	pos     token.Pos
 	message string
@@ -98,6 +114,9 @@ type reading struct {
 	locals map[types.Object]ast.Expr
 }
 
+// typeRules are the rules that one type's Rules method gives its fields.
+// A field the method doesn't mention has no entry, and a type without a
+// Rules method, or with one the generator couldn't read, has no fields.
 type typeRules struct {
 	fields map[*types.Var]*fieldRules
 }
@@ -117,6 +136,11 @@ func (g *generator) rulesOf(t types.Type) map[*types.Var]*fieldRules {
 	return rules
 }
 
+// collectRules adds the rules of named's own fields to into, then those of
+// the structs it embeds, at any depth. A form's rules for its own fields
+// and an embedded form's for its fields never meet, since each is keyed by
+// its own field. seen ends the walk for a struct that embeds itself
+// through a pointer.
 func (g *generator) collectRules(named *types.Named, into map[*types.Var]*fieldRules, seen map[*types.TypeName]bool) {
 	if seen[named.Obj()] {
 		return
@@ -577,6 +601,9 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 	}
 }
 
+// identOf returns the identifier that names what expr refers to: expr
+// itself, or the selected name of pkg.Name and value.Field. It returns nil
+// for any other expression, which types.Info.ObjectOf reads as no object.
 func identOf(expr ast.Expr) *ast.Ident {
 	switch e := expr.(type) {
 	case *ast.Ident:
@@ -588,6 +615,9 @@ func identOf(expr ast.Expr) *ast.Ident {
 	return nil
 }
 
+// ruleKey names the function that a rule's call calls, as funcKey does,
+// such as "go.laravel.com/validation/rule.When". It returns "" for a call
+// of a function value or a conversion.
 func ruleKey(info *types.Info, call *ast.CallExpr) string {
 	if fn := callee(info, call); fn != nil {
 		return funcKey(fn)
@@ -647,6 +677,9 @@ func (g *generator) ruleName(info *types.Info, expr ast.Expr) string {
 	return "custom"
 }
 
+// joinRule writes a rule as Laravel does, "name:first,second", or the name
+// alone for a rule without arguments. An argument that holds a comma isn't
+// escaped, as Laravel's own form has no way to.
 func joinRule(name string, args []string) string {
 	if len(args) == 0 {
 		return name
@@ -972,7 +1005,6 @@ func acceptance(accepted bool) string {
 	return "declined"
 }
 
-// sameValues reports whether two lists hold the same values, in any order.
 // typeArgument returns the named type that a generic rule is called with,
 // as models.Plan is for rule.In(models.PlanFree, models.PlanPro), or nil
 // when it is called with a plain type such as string.
@@ -1028,6 +1060,11 @@ func (g *generator) enumOf(schema *spec.Schema, rules *fieldRules) *spec.Schema 
 	return ref
 }
 
+// sameValues reports whether two lists hold the same values, in any order.
+// It compares the lengths and then looks for each value of a in b, which
+// is the same thing for lists without repeats, as an enum's are. Values
+// are compared with ==, so the integer 1 and the float 1.0 differ, and the
+// lists must hold what a constant can be: strings, numbers, and booleans.
 func sameValues(a, b []any) bool {
 	if len(a) != len(b) {
 		return false

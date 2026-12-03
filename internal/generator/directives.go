@@ -29,14 +29,21 @@ import (
 // the exception: a summary, description, or tag is an opinion, and there
 // the directive wins.
 type directive struct {
+	// name is the word after //openapi:, such as "response". It is always
+	// one of directiveSpecs: an unknown directive is reported and never
+	// becomes a directive.
 	name string
-	// args is the rest of the line.
+	// args is the rest of the line, trimmed. It is "" for a directive
+	// written alone.
 	args string
-	pos  token.Pos
+	// pos is where the comment starts, which a problem with it names.
+	pos token.Pos
 	// pkg is the package the comment is in, whose imports its types see.
 	pkg *packages.Package
 }
 
+// String returns the directive as it is written in the source, for a
+// warning to quote.
 func (d *directive) String() string {
 	return strings.TrimSpace("//openapi:" + d.name + " " + d.args)
 }
@@ -51,12 +58,16 @@ const (
 	onField
 )
 
+// String names the site with its article, as a warning says where a
+// directive was found: "a function".
 func (s site) String() string {
 	return [...]string{"a package", "a function", "a type", "a field"}[s]
 }
 
 // directiveSpec says where a directive may be written.
 type directiveSpec struct {
+	// sites are the places the directive means something. Written
+	// anywhere else, it is reported and dropped.
 	sites []site
 	// where names the sites for a reader.
 	where string
@@ -67,6 +78,10 @@ type directiveSpec struct {
 	args int
 }
 
+// directiveSpecs are the directives the generator knows, by the name after
+// //openapi:. A name that isn't here is reported with the one it was
+// probably meant to be. The README's Directives section documents each for
+// the application's author, and has to change when this table does.
 var directiveSpecs = map[string]directiveSpec{
 	"summary":     {sites: []site{onFunc}, where: "a handler", args: 1},
 	"description": {sites: []site{onFunc, onType, onField}, where: "a handler, a type, or a field", repeats: true},
@@ -94,6 +109,11 @@ func (g *generator) diagnose(pos token.Pos, message string) {
 	g.diagnostics = append(g.diagnostics, diagnostic{pos, w})
 }
 
+// A diagnostic is a warning about a directive. Its position is kept
+// beside the warning, whose own position is text, so that the diagnostics
+// can be sorted into the order of the source: they are found as the files
+// are indexed and as the routes are read, which is no order a reader would
+// follow.
 type diagnostic struct {
 	pos     token.Pos
 	warning Warning
@@ -411,15 +431,22 @@ func handlerShape(sig *types.Signature) (handler, middleware bool) {
 
 // A declared is a response that //openapi:response declares.
 type declared struct {
-	d      *directive
+	// d is the directive, for a problem with the response to quote.
+	d *directive
+	// status is the response's status code, from 100 to 599.
 	status int
 	// body is "" for no body given, "@error", "@empty", a media type, or a
 	// Go type.
-	body        string
+	body string
+	// description replaces the reason the walk found for the status. It is
+	// "" when the directive gives none.
 	description string
 }
 
 var (
+	// mediaType is a body declared as a media type and not a Go type, such
+	// as application/pdf or image/*. Its schema is a string: text for a
+	// text/ type, and binary for any other.
 	mediaType = regexp.MustCompile(`^[\w.+*-]+/[\w.+*-]+$`)
 	// quotedType is a type named with its import path, for a package the
 	// file doesn't import: "app/support/responses".Task.
@@ -706,6 +733,9 @@ func (g *generator) bodies(out *outcome) string {
 	return strings.Join(names, " or ")
 }
 
+// sameSchema reports whether two schemas say the same, which is whether
+// they encode to the same JSON. Two references to one component are the
+// same; a reference and the component it names are not.
 func sameSchema(a, b *spec.Schema) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)

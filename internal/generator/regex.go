@@ -47,6 +47,19 @@ func ecmaPattern(pattern string) (string, error) {
 	return out.String(), nil
 }
 
+// printRegexp writes the parse tree re in syntax that both dialects read
+// alike. The parser has resolved the flags by now, so none is written:
+// (?i) is spelled out as a class of each letter's cases, and (?s) decides
+// which of the two any-character operators a dot is. A dot is never
+// written as one, since the dialects disagree on the line breaks it
+// matches. Every group is written as (?:...), since a pattern in a schema
+// has nothing to refer back to a capture with.
+//
+// It returns an error for what has no translation: a (?m) line anchor, a
+// class of more ranges than maxRanges, or an operator this function
+// doesn't know. The error completes a sentence that starts with the
+// pattern, as "it uses ...". out may hold a part of the pattern when it
+// does.
 func printRegexp(out *strings.Builder, re *syntax.Regexp) error {
 	switch re.Op {
 	case syntax.OpNoMatch:

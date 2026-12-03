@@ -20,9 +20,14 @@ const (
 	dbPkg         = "go.laravel.com/db"
 	middlewarePkg = "go.laravel.com/middleware"
 
+	// notFound is the status of a missing row. It is the one cause the
+	// flow analysis takes off an error, where the handler tests for the
+	// missing row and answers something else.
 	notFound = http.StatusNotFound
 )
 
+// The reasons that Laravel answers 401 and 403 for besides the usual one
+// for the status, as the responses' descriptions give them.
 const (
 	reasonUnverified = "The user's email address isn't verified."
 	reasonSignature  = "The link's signature is invalid or the link has expired."

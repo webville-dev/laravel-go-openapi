@@ -76,6 +76,9 @@ func unwrap(paragraph string) string {
 	return out.String()
 }
 
+// slicesDeleteEmpty returns the items that aren't empty, in order, so that
+// joining the parts of a description leaves no gap where one is missing.
+// It returns nil when none is left, and never changes items.
 func slicesDeleteEmpty(items []string) []string {
 	var kept []string
 	for _, item := range items {

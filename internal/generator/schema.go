@@ -32,21 +32,34 @@ const (
 // application reads.
 func (m mode) read() bool { return m != response }
 
+// typeKind is what the size rules measure of a field, which decides the
+// keywords that Min, Max, Between, and Size are written as: lengths for a
+// string, bounds for a number, and counts for a list or a map. A []byte
+// and a type the generator writes as a string, such as a time.Time, are
+// strings. kind returns it.
 type typeKind int
 
 const (
+	// kindOther is a type the size rules say nothing of in a schema, such
+	// as an interface or a time.Duration. It is the zero typeKind.
 	kindOther typeKind = iota
 	kindString
 	kindNumber
 	kindBool
+	// kindArray is a slice or an array, a list of uploads among them.
 	kindArray
+	// kindObject is a map or a struct.
 	kindObject
+	// kindUpload is one uploaded file, whose size rules count kilobytes.
+	// A schema can't say those, so they stay in x-rules.
 	kindUpload
 )
 
 // field is a struct's field as JSON sees it.
 type field struct {
-	v    *types.Var
+	v *types.Var
+	// name is the JSON property: the json tag's name, or else the field's
+	// own.
 	name string
 	tag  reflect.StructTag
 	// optional marks a field that encoding/json may leave out.
@@ -369,6 +382,12 @@ func (g *generator) encoded(t *types.Named, m mode, at token.Pos) *spec.Schema {
 	return nil
 }
 
+// basic returns the schema of a predeclared type. An integer has the
+// format or the bounds of its size, with int and uint taken as 64 bits. An
+// untyped boolean, string, integer, or float has the schema of its default
+// type, and an untyped nil is null. Any other, such as a complex number, a
+// uintptr, or an unsafe.Pointer, gets the empty schema, which accepts
+// anything.
 func basic(t *types.Basic) *spec.Schema {
 	switch t.Kind() {
 	case types.Bool, types.UntypedBool:

@@ -12,6 +12,8 @@ import (
 // and why.
 type cause struct {
 	status int
+	// reason is a sentence for the response's description. Empty is the
+	// usual reason for the status, from descriptions.
 	reason string
 }
 
@@ -19,6 +21,9 @@ type cause struct {
 // Builder.First carries a 404 until the code tests for the missing row.
 type causes []cause
 
+// with returns c and the causes of more that it doesn't have yet, in that
+// order. It returns a new list and never changes c, as only and without
+// don't: two variables may share one causes.
 func (c causes) with(more ...cause) causes {
 	out := slices.Clone(c)
 	for _, one := range more {
@@ -43,6 +48,9 @@ func (c causes) only(status int) causes {
 // state is what each error variable may hold where the walk has got to.
 type state map[types.Object]causes
 
+// clone returns a copy of s for one branch to change apart from the
+// other. The causes themselves are shared, which is safe because nothing
+// changes a causes in place.
 func (s state) clone() state {
 	out := make(state, len(s))
 	for obj, c := range s {
@@ -250,6 +258,9 @@ func (f *frame) chosen(s *ast.SwitchStmt) (clause *ast.CaseClause, known bool) {
 	return fallback, true
 }
 
+// hasFallthrough reports whether a clause ends in fallthrough, which runs
+// the next clause whatever its case says. chosen gives up on a switch
+// that has one, and every clause is walked.
 func hasFallthrough(clause *ast.CaseClause) bool {
 	if len(clause.Body) == 0 {
 		return false
@@ -450,6 +461,10 @@ func (f *frame) causesOf(expr ast.Expr) causes {
 	return nil
 }
 
+// isError reports whether t is the error interface itself. A concrete
+// type that implements error isn't: only values declared as error are
+// tracked. It is false for a nil t, the type of an expression that has
+// none.
 func isError(t types.Type) bool {
 	return t != nil && types.Identical(t, types.Universe.Lookup("error").Type())
 }
@@ -457,10 +472,18 @@ func isError(t types.Type) bool {
 // A fact is what a condition says of an error variable: that it is, or
 // isn't, the error of a missing row.
 type fact struct {
-	obj     types.Object
+	// obj is the error variable.
+	obj types.Object
+	// missing is true when the condition proves the error is that of a
+	// missing row, and false when it proves it isn't.
 	missing bool
 }
 
+// apply narrows s by what a condition proved, in place, and returns it. A
+// variable that is the error of a missing row answers 404 and nothing
+// else; one that isn't no longer answers 404. A variable left with nothing
+// to answer is dropped, and a fact about a variable that s doesn't hold is
+// ignored. Callers that still need s as it was pass a clone.
 func (s state) apply(facts []fact) state {
 	for _, one := range facts {
 		held, ok := s[one.obj]

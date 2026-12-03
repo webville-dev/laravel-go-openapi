@@ -27,11 +27,17 @@ import (
 	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
 
-// Config says what to document and how.
+// Config says what to document and how. It is the part of the package's
+// Options that decides what the document says. The zero Config documents
+// the API group's routes of the application in the current directory.
 type Config struct {
-	// Dir is the application's root, where its go.mod is.
+	// Dir is the application's root, where its go.mod is. Its packages are
+	// loaded as ./... from there. Empty is the current directory.
 	Dir string
 
+	// Title, Version, and Description are the document's info. Title
+	// defaults to "API" and Version to "1.0.0". An empty Description is
+	// left out.
 	Title       string
 	Version     string
 	Description string
@@ -63,9 +69,13 @@ type Config struct {
 	Tags []Tag
 }
 
-// A Tag names a group of operations and describes it.
+// A Tag names a group of operations and describes it. It mirrors the
+// package's own Tag, which this package can't import.
 type Tag struct {
-	Name        string
+	// Name is the group's name, as the operations' tags spell it.
+	Name string
+	// Description replaces the one from the packages' doc comments. Empty
+	// keeps it.
 	Description string
 }
 
@@ -84,6 +94,10 @@ type Warning struct {
 	Advisory bool
 }
 
+// String returns the warning on one line, as "pos: route: message". The
+// route is left out of a warning that no route owns, such as a problem
+// with a directive, and a warning with no position has "-" in its place,
+// so that the line still splits at its first colon.
 func (w Warning) String() string {
 	if w.Route == "" {
 		return fmt.Sprintf("%s: %s", cmp.Or(w.Pos, "-"), w.Message)
@@ -94,7 +108,13 @@ func (w Warning) String() string {
 
 // Result is a generated document and what it leaves out.
 type Result struct {
+	// Document is never nil. Its paths are in the order of the routes and
+	// its components are sorted by name.
 	Document *spec.Document
+	// Warnings are the routes' warnings, in the order of the routes, and
+	// then the problems with directives, in the order of the source. Each
+	// is there once. The advisory ones are among them: the caller sorts
+	// them out by [Warning.Advisory].
 	Warnings []Warning
 	Coverage Coverage
 }
@@ -121,12 +141,25 @@ type Undocumented struct {
 	Routes []string
 }
 
+// String returns the handler on one line, as "pos: handler (routes)", with
+// "-" for a handler that has no position.
 func (u Undocumented) String() string {
 	return fmt.Sprintf("%s: %s (%s)", cmp.Or(u.Pos, "-"), u.Handler, strings.Join(u.Routes, ", "))
 }
 
+// generator holds the state of one [Generate] call: the source it loaded,
+// indexed by what the walk looks up; the components built so far; and the
+// warnings. Generate makes one and discards it, so nothing is carried from
+// one call to the next, and it is used by one goroutine.
+//
+// The indexes are filled once, by load, before any route is read. The
+// rest grows as the routes are documented, in their order, which is why a
+// component's name and a warning's place can depend on that order and on
+// nothing else.
 type generator struct {
-	cfg  Config
+	cfg Config
+	// fset holds the positions of everything loaded, which warnings turn
+	// into a file and line.
 	fset *token.FileSet
 
 	// pkgs are the packages read from source, by import path.
@@ -141,11 +174,14 @@ type generator struct {
 	vars    map[*types.Var]varDecl
 	changed map[*types.Var]bool
 
+	// schemas are the document's component schemas, by name. They are
+	// sorted once every route is read.
 	schemas *spec.Map[*spec.Schema]
 	// names maps a type in a mode to its component's name, and taken maps
 	// the other way.
 	names map[string]string
 	taken map[string]string
+	// rules caches what each type's Rules method says, read on first use.
 	rules map[*types.TypeName]*typeRules
 	// directives are the //openapi: comments, by the position of the name
 	// they document, as docs is. packageDirectives are those of package
@@ -154,10 +190,14 @@ type generator struct {
 	packageDirectives map[*packages.Package]map[token.Pos][]*directive
 	// diagnostics are the problems with directives, which no route owns.
 	diagnostics []diagnostic
-	coverage    Coverage
+	// coverage counts the operations and their summaries as they are
+	// built.
+	coverage Coverage
 	// reading is the Rules method whose rules are being read.
 	reading *reading
 
+	// security are the security schemes that the routes' middleware asks
+	// for, by name. Only the ones some operation uses are there.
 	security *spec.Map[*spec.SecurityScheme]
 	// tags are the descriptions of the operations' groups, from the first
 	// package whose doc comment describes each. describedBy lists all of
@@ -165,19 +205,37 @@ type generator struct {
 	tags        map[string]string
 	describedBy map[string][]string
 
-	// route is the operation being built, which warnings name.
-	route    string
+	// route is the operation being built, which warnings name. It is ""
+	// outside the loop over the routes.
+	route string
+	// warnings are the routes' warnings, in the order they were found.
+	// warned holds every warning and diagnostic reported, so that each is
+	// reported once.
 	warnings []Warning
 	warned   map[Warning]bool
 }
 
+// funcDecl is the declaration of a function or method, with the package it
+// is in: a body's expressions are typed by its own package's information,
+// and the walk follows calls from one package into another.
 type funcDecl struct {
 	decl *ast.FuncDecl
 	pkg  *packages.Package
 }
 
 // Generate documents routes, reading the handlers from the source in
-// cfg.Dir.
+// cfg.Dir. The routes that cfg.Include refuses are left out, and so are a
+// handler hidden with //openapi:hide, a HEAD method, and a route that
+// answers every method. routes itself isn't changed.
+//
+// What can't be read from the source is a [Warning] in the Result, never
+// an error: the document says less, and says nothing wrong. Generate
+// returns an error, and no Result, only when the source in cfg.Dir can't
+// be loaded or doesn't compile. A handler whose package has no source at
+// all, such as one a test registers, costs a warning for its own routes.
+//
+// The Result depends on cfg, the routes, and the source alone, so the
+// same three always give the same document and the same warnings.
 func Generate(cfg Config, routes []web.Route) (*Result, error) {
 	include := cfg.Include
 	if include == nil {
@@ -287,6 +345,7 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 
 // operationOf is an operation with the route and method it answers.
 type operationOf struct {
+	// op is the operation, whose OperationID identify may change.
 	op *spec.Operation
 	// route is the method and path, as warnings name it.
 	route, method string
@@ -445,6 +504,9 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 	}
 }
 
+// indexFields records the doc comment of each field of st, or the comment
+// at the end of its line when it has none, and does the same for the
+// structs declared inside it. A comment over several names documents each.
 func (g *generator) indexFields(st *ast.StructType) {
 	for _, field := range st.Fields.List {
 		doc := docText(cmp.Or(field.Doc, field.Comment))
@@ -467,6 +529,12 @@ func packageDocKey(pkg *packages.Package) token.Pos {
 	return -pkg.Syntax[0].Pos() - 1
 }
 
+// warn reports something the document leaves out, at pos, for the route
+// being built. The same message at the same place for the same route is
+// reported once, however often the walk comes back to it, as it does when
+// a handler calls one helper twice. Another route that meets the same
+// problem reports it again, under its own name. The message starts in
+// lower case and says what the document has instead, or what to change.
 func (g *generator) warn(pos token.Pos, message string) {
 	w := Warning{Route: g.route, Pos: g.position(pos), Message: message}
 	if g.warned[w] {
@@ -502,6 +570,8 @@ func (g *generator) position(pos token.Pos) string {
 	return fmt.Sprintf("%s:%d", name, at.Line)
 }
 
+// param matches a parameter in a route's URI, braces and all: {post},
+// {post:slug}, {id?}, or {path...}.
 var param = regexp.MustCompile(`\{([^}]+)\}`)
 
 // openAPIPath returns uri in OpenAPI's form and its parameters' names, so
@@ -519,6 +589,10 @@ func openAPIPath(uri string) (path string, params []string) {
 	return path, params
 }
 
+// closure matches the symbol that the route table gives a function
+// literal: the function that declares it, then func and the literal's
+// number within it, as in API.func2. The source has no declaration of that
+// name, so the handler is found by the declaring function instead.
 var closure = regexp.MustCompile(`^(\w+)\.func(\d+)`)
 
 // splitHandler splits a route's handler, such as "app/handlers/posts.Index"

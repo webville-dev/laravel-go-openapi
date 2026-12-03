@@ -19,28 +19,43 @@ import (
 // A union is what //openapi:type declares: the types that an open value
 // holds, or the values that a string or number takes.
 type union struct {
+	// d is the directive, for a problem with the union to quote.
 	d *directive
 	// property is the sibling property whose value says which member the
 	// value is, as subject_type does for subject.
 	property string
-	members  []member
+	// members are the alternatives, in the order written and without nil.
+	// There is at least one, and they are all types or all values.
+	members []member
 	// null is whether nil is a member.
 	null bool
 	// literal is whether the members are values and not types.
 	literal bool
 }
 
+// A member is one alternative of a union: a type or a value, never both.
 type member struct {
-	// tag is the value of property that goes with the member.
-	tag   string
-	t     types.Type
+	// tag is the value of property that goes with the member. It is ""
+	// in a union that names no property.
+	tag string
+	// t is the Go type the member names. It is nil for a value.
+	t types.Type
+	// value is the value of a member written as a string, number, or
+	// boolean literal. It is nil for a type.
 	value any
-	text  string
+	// text is the member as the directive writes it, without its tag, for
+	// a warning to quote.
+	text string
 }
 
 var (
+	// unionProperty matches a union that starts with the property that
+	// discriminates it, as "subject_type: task=TaskSubject | ..." does,
+	// and captures the property and the members.
 	unionProperty = regexp.MustCompile(`^([A-Za-z_][\w.-]*):\s+(.*)$`)
-	memberTag     = regexp.MustCompile(`^([\w.-]+)\s*=\s*(.+)$`)
+	// memberTag matches a member written with the value of the property
+	// that goes with it, task=TaskSubject, and captures the two.
+	memberTag = regexp.MustCompile(`^([\w.-]+)\s*=\s*(.+)$`)
 )
 
 // union reads //openapi:type [property:] [tag=]member | member | nil.
@@ -205,6 +220,9 @@ func (g *generator) opaque(t types.Type, m mode) bool {
 	return false
 }
 
+// isPaginator reports whether named is one of Laravel's paginators. It
+// goes by the package alone: every named type that
+// go.laravel.com/pagination declares is taken for one.
 func (g *generator) isPaginator(named *types.Named) bool {
 	return named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == paginationPkg
 }
@@ -501,6 +519,10 @@ func (g *generator) narrow(schema *spec.Schema, t types.Type, rule *fieldRules, 
 	return &copied
 }
 
+// subset reports whether each of values is among of. Values are compared
+// as sameJSON compares them, so the integer 1 is the float 1.0, which
+// matters when one side was decoded from a directive's JSON and the other
+// read from a Go constant. An empty values is a subset of anything.
 func subset(values, of []any) bool {
 	for _, value := range values {
 		if !slices.ContainsFunc(of, func(other any) bool { return sameJSON(value, other) }) {
@@ -511,6 +533,9 @@ func subset(values, of []any) bool {
 	return true
 }
 
+// sameJSON reports whether two values encode to the same JSON, which is
+// how the document will hold them. The callers pass constants and decoded
+// JSON, which always encode: two values that don't would compare equal.
 func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
@@ -518,6 +543,8 @@ func sameJSON(a, b any) bool {
 	return bytes.Equal(x, y)
 }
 
+// listValues writes values as JSON separated by commas, for a warning to
+// list: "draft", "published", 3.
 func listValues(values []any) string {
 	parts := make([]string, len(values))
 	for i, value := range values {
@@ -699,10 +726,17 @@ func withProse(schema, from *spec.Schema) *spec.Schema {
 	return &out
 }
 
+// lowerFirst returns text with its first byte in lower case, for the
+// middle of a sentence. text mustn't be empty, and is expected to start
+// with an ASCII letter.
 func lowerFirst(text string) string {
 	return strings.ToLower(text[:1]) + text[1:]
 }
 
+// indefinite returns noun after its article, capitalized to start a
+// sentence: "A Post", "An Order". The article goes by the first letter and
+// not by how the word is said, and only an upper-case vowel takes "An".
+// noun mustn't be empty.
 func indefinite(noun string) string {
 	if strings.ContainsRune("AEIOU", rune(noun[0])) {
 		return "An " + noun
@@ -786,6 +820,8 @@ func (g *generator) example(d *directive, schema *spec.Schema, what string) (any
 	return value, true
 }
 
+// indefiniteKind returns a JSON type's name as a warning says what an
+// example is: "a string", and "null" bare.
 func indefiniteKind(kind string) string {
 	if kind == "null" {
 		return "null"

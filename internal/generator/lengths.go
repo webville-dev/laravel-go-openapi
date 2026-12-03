@@ -5,7 +5,9 @@ import "fmt"
 const (
 	// space matches what Laravel's TrimStrings trims from Latin-1 text,
 	// in a form that both Go's and JavaScript's regular expressions read.
-	space    = `[\s\x85\xA0]`
+	space = `[\s\x85\xA0]`
+	// nonSpace matches every character that space doesn't, which is what
+	// the trimmed text starts and ends with.
 	nonSpace = `[^\s\x85\xA0]`
 
 	// maxRepeat is the largest count that Go's regular expressions repeat.
@@ -53,6 +55,8 @@ func trimmedLength(lo, hi int, blank bool) (string, bool) {
 	return fmt.Sprintf(`^%s*%s%s*$`, space, alternative(core, blank), space), true
 }
 
+// alternative returns core, the pattern of the trimmed text, made optional
+// when blank is set, so that text which is empty once trimmed matches too.
 func alternative(core string, blank bool) string {
 	if blank {
 		return "(?:" + core + ")?"
