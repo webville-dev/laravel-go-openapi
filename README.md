@@ -175,7 +175,7 @@ Read from the AST of the form's `Rules()` method.
 | `web.StreamJSON` | 200 with an array of the items' type |
 | `web.Events`, `web.StreamEvents` | 200 as `text/event-stream` |
 | A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep, with the arguments it is called with (see below) |
-| `web.Abort(code)`, `web.Abortf`, `web.Error{Status: code}` | That status, with the error schema |
+| `web.Abort(code)`, `web.Abortf`, `web.Errorf`, `web.Error{Status: code}` | That status, with the error schema. A constant message describes the response, with each formatted value as `…` |
 | `auth.Authorize` | 403, and whatever the policy it calls answers with. `DenyAsNotFound` is 404, `DenyWithStatus(code)` that status |
 | `First`, `Sole`, `Find`, `FindMorph`, `auth.Found` | 404, where the error reaches the response (see below) |
 | Validating a body | 422 with the validation error schema |
@@ -184,6 +184,9 @@ Read from the AST of the form's `Rules()` method.
 
 Error bodies are the ones Laravel Go sends: `{"message": "..."}`, and for
 validation `{"message": "...", "errors": {"field": ["..."]}}`.
+
+A response with several causes, such as a 403 from both a policy and
+`RequireVerifiedEmail`, lists them in its description.
 
 **Only statements that can run are read.** A handler's body, and each
 helper's, is walked in order. A condition that is a constant, such as a

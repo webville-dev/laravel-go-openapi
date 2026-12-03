@@ -233,7 +233,7 @@
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "The queue is full.",
             "content": {
               "application/json": {
                 "schema": {

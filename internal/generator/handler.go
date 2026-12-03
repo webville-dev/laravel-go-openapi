@@ -10,6 +10,7 @@ import (
 	"go/types"
 	"net/http"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -549,7 +550,13 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
 			return nil
 		}
-		b.fail(int(status))
+		var reason string
+		if key != webPkg+".Abort" {
+			if format := f.constant(arg(1)); format != nil && format.Kind() == constant.String {
+				reason = message(constant.StringVal(format))
+			}
+		}
+		b.fail(int(status), reason)
 	case webPkg + ".Invalid", webPkg + ".InvalidErrors":
 		b.implied(http.StatusUnprocessableEntity)
 
@@ -1025,6 +1032,22 @@ func (out *outcome) because(status int, reason ...string) {
 	}
 }
 
+// verb matches a formatting verb, with its flags, argument index, width
+// and precision.
+var verb = regexp.MustCompile(`%[-+# 0]*(?:\[\d+\])?(?:\*|\d+)?(?:\.(?:\*|\d+)?)?(?:\[\d+\])?[a-zA-Z%]`)
+
+// message is the text an error's format sends, with each formatted value
+// elided.
+func message(format string) string {
+	return verb.ReplaceAllStringFunc(format, func(v string) string {
+		if v == "%%" {
+			return "%"
+		}
+
+		return "…"
+	})
+}
+
 var descriptions = map[int]string{
 	http.StatusBadRequest:          "A required query parameter is missing or invalid.",
 	http.StatusUnauthorized:        "The request isn't authenticated.",
@@ -1053,7 +1076,7 @@ func (b *builder) finish(read bool) {
 	}) {
 		out := b.status[status]
 		succeeds = succeeds || status < 400
-		res := &spec.Response{Description: cmp.Or(strings.Join(out.reasons, " "), descriptions[status], http.StatusText(status), "Response")}
+		res := &spec.Response{Description: cmp.Or(list(out.reasons), descriptions[status], http.StatusText(status), "Response")}
 		for _, media := range slices.Sorted(func(yield func(string) bool) {
 			for media := range out.content {
 				if !yield(media) {
@@ -1113,4 +1136,14 @@ func (b *builder) pageParameter() *spec.Parameter {
 		Description: "The number of the page to read." + perPage,
 		Schema:      &spec.Schema{Type: "integer", Minimum: new(1.0), Default: 1},
 	}
+}
+
+// list writes the reasons for a response as a sentence, or a Markdown list
+// when there are several.
+func list(reasons []string) string {
+	if len(reasons) < 2 {
+		return strings.Join(reasons, "")
+	}
+
+	return "- " + strings.Join(reasons, "\n- ")
 }
