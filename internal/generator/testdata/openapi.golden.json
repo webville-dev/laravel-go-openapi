@@ -449,7 +449,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateTicket"
+                "$ref": "#/components/schemas/UpdateTicketUnvalidated"
               }
             }
           }
@@ -509,7 +509,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateTicket"
+                "$ref": "#/components/schemas/UpdateTicketUnvalidated"
               }
             }
           }
@@ -1298,15 +1298,12 @@
           "to"
         ]
       },
-      "UpdateTicket": {
+      "UpdateTicketUnvalidated": {
         "description": "Changes the fields a request sends.",
         "type": "object",
         "properties": {
           "subject": {
-            "description": "Must be at most 120 characters, not counting surrounding whitespace.",
-            "type": "string",
-            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,118}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
-            "minLength": 1
+            "type": "string"
           },
           "status": {
             "$ref": "#/components/schemas/Status"

@@ -710,7 +710,12 @@ func (b *builder) body(t types.Type, at token.Pos, validated bool) {
 		media = "multipart/form-data"
 	}
 	content := spec.NewMap[*spec.MediaType]()
-	content.Set(media, &spec.MediaType{Schema: b.g.schema(t, request, at)})
+	// Bind checks that each value fits its field and runs no rule.
+	m := request
+	if !validated {
+		m = bound
+	}
+	content.Set(media, &spec.MediaType{Schema: b.g.schema(t, m, at)})
 	b.op.RequestBody = &spec.RequestBody{Required: true, Content: content}
 }
 

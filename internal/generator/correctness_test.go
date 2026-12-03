@@ -242,3 +242,52 @@ func TestSeveralShapesOfOneStatusAreOneOfOnlyWhenTheyCantOverlap(t *testing.T) {
 		}
 	}
 }
+
+// Bind checks only that each value fits its field, so its request isn't
+// held to the form's rules. The validated form keeps the type's name,
+// whichever handler is read first.
+func TestBindIsDocumentedWithoutTheFormsRules(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		post("/api/drafts", "fixture/handlers/drafts.Save"),
+		post("/api/drafts/auto", "fixture/handlers/drafts.Autosave"),
+		post("/api/drafts/publish", "fixture/handlers/drafts.Publish"),
+		post("/api/drafts/notes", "fixture/handlers/drafts.Remark"),
+	)
+	body := func(path string) any {
+		return doc.at("paths", path, "post", "requestBody", "content", "application/json", "schema", "$ref")
+	}
+
+	equal(t, "the validated body", body("/api/drafts/publish"), "#/components/schemas/Draft")
+	equal(t, "the validated form's required fields", doc.schema("Draft", "required"), []string{"title", "slug"})
+	equal(t, "the validated slug", doc.schema("Draft", "properties", "slug"), map[string]any{
+		"type": "string", "minLength": 1, "pattern": `^[\p{L}\p{M}\p{N}\-_]+$`, "x-rules": []string{"unique:posts,slug"},
+	})
+	equal(t, "the validated place", doc.schema("Draft", "properties", "place", "$ref"), "#/components/schemas/Place")
+	equal(t, "the validated statuses", doc.statuses("/api/drafts/publish", "post"), []string{"204", "403", "422"})
+
+	equal(t, "the bound body", body("/api/drafts"), "#/components/schemas/DraftUnvalidated")
+	equal(t, "the body bound into a variable", body("/api/drafts/auto"), "#/components/schemas/DraftUnvalidated")
+	equal(t, "the bound form", doc.schema("DraftUnvalidated"), map[string]any{
+		"description": "A post being written.",
+		"type":        "object",
+		"properties": map[string]any{
+			"title":  map[string]any{"type": "string"},
+			"slug":   map[string]any{"type": "string"},
+			"views":  map[string]any{"type": "integer", "format": "int64"},
+			"teaser": map[string]any{"type": []string{"string", "null"}},
+			// A struct with rules of its own is bound without them too, and
+			// one with none has the one component.
+			"place": map[string]any{"$ref": "#/components/schemas/PlaceUnvalidated"},
+			"tags":  map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/Tag"}},
+		},
+	})
+	equal(t, "the bound place's required fields", doc.schema("PlaceUnvalidated", "required"), nil)
+	// A value that doesn't fit its field is still a 422, and Authorize is
+	// Validate's to call.
+	equal(t, "the bound statuses", doc.statuses("/api/drafts", "post"), []string{"204", "422"})
+
+	// A form that nothing would validate has no second component.
+	equal(t, "the body with no rules", body("/api/drafts/notes"), "#/components/schemas/Note")
+	equal(t, "NoteUnvalidated", doc.schema("NoteUnvalidated"), nil)
+	doc.wantWarnings()
+}

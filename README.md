@@ -136,7 +136,8 @@ two choices.
 
 | Code | Document |
 | --- | --- |
-| `r.Validate[T]()`, `r.ValidateInto(&x)`, `r.Bind[T]()`, `r.BindInto(&x)` | `requestBody` with T's schema, as `application/json` |
+| `r.Validate[T]()`, `r.ValidateInto(&x)` | `requestBody` with T's schema and its [rules](#rules), as `application/json` |
+| `r.Bind[T]()`, `r.BindInto(&x)` | `requestBody` with T's schema and none of its rules: Bind checks only that each value fits its field, so nothing is required. The 422 stays, for a value that doesn't fit |
 | A form with a `*web.Upload` or `[]*web.Upload` field | `multipart/form-data`, the field as `format: binary` |
 | `r.Query[T]()`, `r.QueryInto(&x)` | One query parameter per field; slices as `name[]`; defaults from the struct literal passed in. See [Query parameters](#query-parameters) |
 | `auth.VerifyEmail(r)`, the `middleware.ValidateSignature` middleware | A required `signature` and an optional `expires` query parameter, and the 401 and 403 of a link that isn't valid |
@@ -293,6 +294,12 @@ A component is named after its type: `Post`, or `EnvelopePostList` for an
 `Envelope[[]Post]`. A type that is both read and written has two
 components, since what a request requires isn't what a response holds:
 `Post`, and `PostInput` for the request.
+
+A form with rules that a handler binds without validating has a component
+of its own, `PostUnvalidated`, with the fields and none of the rules. It
+has that name whether or not another handler validates the form, so the
+validated form is `Post` whichever is read first. A form with no rules
+anywhere in it is the same either way, and has one component.
 
 Two types of one name in different packages can't share a component. The
 first to be documented keeps the name, and the next has its package's name
@@ -528,9 +535,6 @@ branch.
 - **More than one application per `Package` value.** Call `openapi.New`
   once per application, as `bootstrap.Options()` does.
 - **Offline documentation pages.** The UIs load from a CDN.
-
-A `Bind` that skips validation is still documented with the form's rules,
-since the form declares them.
 
 ## How it works
 

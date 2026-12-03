@@ -190,7 +190,7 @@ func (g *generator) opaque(t types.Type, m mode) bool {
 			return false
 		}
 		method := "MarshalJSON"
-		if m == request {
+		if m.read() {
 			method = "UnmarshalJSON"
 		}
 		if hasMethod(t, method) || hasMethod(t, method+"To") || hasMethod(t, method+"From") {

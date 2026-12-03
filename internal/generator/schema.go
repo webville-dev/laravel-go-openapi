@@ -18,13 +18,19 @@ import (
 // mode is which direction a schema describes. A request's schema takes its
 // required fields and limits from the form's rules. A response's schema
 // says what encoding/json writes: every field without omitzero or
-// omitempty is there.
+// omitempty is there. A bound schema is of a request that r.Bind reads
+// without validating it: each value must fit its field, and that is all.
 type mode int
 
 const (
 	response mode = iota
 	request
+	bound
 )
+
+// read reports whether a schema of this mode describes what the
+// application reads.
+func (m mode) read() bool { return m != response }
 
 type typeKind int
 
@@ -343,7 +349,7 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 // anything, so its schema accepts any value.
 func (g *generator) encoded(t *types.Named, m mode, at token.Pos) *spec.Schema {
 	json, text := "MarshalJSON", "MarshalText"
-	if m == request {
+	if m.read() {
 		json, text = "UnmarshalJSON", "UnmarshalText"
 	}
 
@@ -507,7 +513,9 @@ func enumNames(typeName string, constants []string) []string {
 //
 // A type that is both read and written has two schemas, since a request's
 // required fields aren't a response's: the request's is named Input when
-// the response's has the name. Two types of the same name in different
+// the response's has the name. A form that is bound without its rules is
+// named Unvalidated, always, so that the validated form's name doesn't
+// depend on which handler is read first. Two types of the same name in different
 // packages are a clash, which is reported: the first keeps the name, and
 // the next has its package's name in front, as TeammembersChangeRole, then
 // as much of its package's path as tells it apart, then a number.
@@ -532,6 +540,10 @@ func (g *generator) name(key string, t *types.Named) string {
 	}
 
 	mode, id, _ := strings.Cut(key, ":")
+	if mode == "bound" {
+		// The validated form has the type's name, whichever is read first.
+		base += "Unvalidated"
+	}
 	free := func(candidate string) (string, bool) {
 		holder, taken := g.taken[candidate]
 		if !taken {
@@ -630,10 +642,12 @@ func exportedName(name string) string {
 // component returns a reference to the component of a named struct,
 // building it the first time.
 func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token.Pos) *spec.Schema {
-	key := "response:" + types.TypeString(t, nil)
-	if m == request {
-		key = "request:" + types.TypeString(t, nil)
+	if m == bound && !g.ruled(t, map[types.Type]bool{}) {
+		// Nothing would validate the form, so binding it reads the same
+		// request as validating it.
+		m = request
 	}
+	key := map[mode]string{response: "response:", request: "request:", bound: "bound:"}[m] + types.TypeString(t, nil)
 	if name, ok := g.names[key]; ok {
 		return spec.Ref(name)
 	}
@@ -651,6 +665,36 @@ func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token
 	g.schemas.Set(name, schema)
 
 	return spec.Ref(name)
+}
+
+// ruled reports whether validating a value of t would check anything: t,
+// or a struct that it holds, has a Rules method.
+func (g *generator) ruled(t types.Type, seen map[types.Type]bool) bool {
+	t, _ = strip(t)
+	if seen[t] || g.isScalar(t) {
+		return false
+	}
+	seen[t] = true
+	if hasMethod(t, "Rules") {
+		return true
+	}
+
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		return g.ruled(u.Elem(), seen)
+	case *types.Array:
+		return g.ruled(u.Elem(), seen)
+	case *types.Map:
+		return g.ruled(u.Elem(), seen)
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if g.ruled(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // declaredType returns the schema that a type's own directives give it:
@@ -774,7 +818,8 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 		schema = g.schema(inner, m, f.v.Pos())
 	}
 
-	if m == request {
+	switch m {
+	case request:
 		rule := rules[f.v]
 		if rule != nil {
 			if values != nil {
@@ -791,7 +836,9 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 			nullable = nullable && !rule.required && !rule.filled
 			required = (rule.required || rule.present) && !partial
 		}
-	} else {
+	case bound:
+		// A field that isn't sent keeps its zero value.
+	default:
 		required = !f.optional
 		// A nil pointer with omitzero is left out, so it is never null.
 		nullable = nullable && !f.optional
