@@ -89,11 +89,20 @@ func (r request) http(t *testing.T) *http.Request {
 		var buffer bytes.Buffer
 		form := multipart.NewWriter(&buffer)
 		for name, value := range r.body.(map[string]string) {
-			form.WriteField(name, value)
+			if err := form.WriteField(name, value); err != nil {
+				t.Fatal(err)
+			}
 		}
-		part, _ := form.CreateFormFile(r.upload.Field, r.upload.Name)
-		part.Write(r.upload.Content)
-		form.Close()
+		part, err := form.CreateFormFile(r.upload.Field, r.upload.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(r.upload.Content); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
 		body, contentType = &buffer, form.FormDataContentType()
 	case r.body != nil:
 		encoded, err := json.Marshal(r.body)

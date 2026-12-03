@@ -763,7 +763,8 @@ func (g *generator) example(d *directive, schema *spec.Schema, what string) (any
 	if err == nil && decoder.More() {
 		err = fmt.Errorf("more than one value")
 	}
-	if _, text := value.(string); isString && (err != nil || !text) && !(value == nil && err == nil && slices.Contains(kinds, "null")) {
+	null := value == nil && err == nil && slices.Contains(kinds, "null")
+	if _, text := value.(string); isString && (err != nil || !text) && !null {
 		value, err = d.args, nil
 	}
 	if err != nil {

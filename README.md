@@ -597,7 +597,7 @@ go mod tidy -diff
 git ls-files -z '*.go' | xargs -0 gofmt -l   # prints nothing when formatted
 go vet ./...
 go test -race -count=1 -coverpkg=./... ./...
-go tool -modfile=tools/go.mod staticcheck ./...
+go tool -modfile=tools/go.mod golangci-lint run ./...
 go tool -modfile=tools/go.mod govulncheck ./...
 ```
 
@@ -606,16 +606,17 @@ And from `example/`:
 ```sh
 go mod tidy -diff
 go vet ./...
-go tool -modfile=../tools/go.mod staticcheck ./...
+go tool -modfile=../tools/go.mod golangci-lint run ./...
 go run . openapi:generate --check --strict
 ```
 
-staticcheck and govulncheck are pinned in `tools/go.mod`, a module of its
-own, so that they stay out of the requirements of an application that
-installs the package. Upgrade one there:
+golangci-lint and govulncheck are pinned in `tools/go.mod`, a module of
+its own, so that they stay out of the requirements of an application that
+installs the package. golangci-lint runs its default linters, staticcheck
+among them, as `.golangci.yml` sets. Upgrade one there:
 
 ```sh
-cd tools && go get -tool honnef.co/go/tools/cmd/staticcheck@latest
+cd tools && go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 ```
 
 The fuzz tests run their seeds with `go test`. To search for new inputs:

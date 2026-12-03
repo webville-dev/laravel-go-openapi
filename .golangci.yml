@@ -1,0 +1,11 @@
+version: "2"
+
+# The default linters: errcheck, govet, ineffassign, staticcheck, unused.
+linters:
+  exclusions:
+    rules:
+      # The command's counts go to the console's standard error, where a
+      # failed write has nowhere to be reported.
+      - path: ^command\.go$
+        linters: [errcheck]
+        source: fmt\.Fprintf\(c\.Stderr\(\)
