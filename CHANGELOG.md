@@ -8,7 +8,7 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
-## Unreleased
+## v0.2.0 — 2026-12-03
 
 - `Options.UIAssets` has the application serve the docs UI itself, so the
   page works offline and the browser reaches no other host. The new
