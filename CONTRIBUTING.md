@@ -350,8 +350,9 @@ four golden files pin the whole document and every warning.
 ## Tooling
 
 - **The Makefile is the one definition of every check.** CI calls make
-  targets and contains no commands of its own, so a local run and a CI run
-  cannot drift apart. A new check is a make target first.
+  targets and contains no commands of its own, but for publishing the
+  GitHub release, so a local run and a CI run cannot drift apart. A new
+  check is a make target first.
 - **Contributors need Go and make**, plus Node for the pattern tests. Keep it
   that way: no task runner, version manager or service is required.
 - **The `go` line is the minimum for users** and stays as low as the code and
@@ -463,12 +464,14 @@ become a warning.
 3. The CHANGELOG section has the version and date.
 4. From v0.2.0, `gorelease` against the previous tag agrees with the version
    number, and the document diffs are reviewed on their own.
-5. Tag the root module, annotated, as `vX.Y.Z`. The nested modules are never
-   tagged.
-6. Fetch the version through the public proxy from a fresh module to confirm
-   it resolves and builds, and check the module zip holds only what should
-   ship.
-7. Publish a GitHub release with the CHANGELOG section.
+5. Tag the root module, annotated, as `vX.Y.Z`, and push the tag. The nested
+   modules are never tagged.
+6. The release workflow then publishes the GitHub release with the
+   CHANGELOG section (`make release/notes`), and fetches the version
+   through proxy.golang.org as a new user would (`make release/proxy`),
+   which also makes pkg.go.dev show it. Read the module zip it lists:
+   only what should ship. Don't ask the proxy for the version by hand in
+   the first minute after the push: it remembers a miss for a while.
 
 A tag is permanent, and so is the README that pkg.go.dev shows for it. A bad
 release is fixed with a `retract` directive in a higher version. Tags are

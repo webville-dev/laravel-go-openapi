@@ -134,3 +134,40 @@ ui/update:
 .PHONY: generate
 generate:
 	cd example && go run . openapi:generate
+
+# ==================================================================================== #
+# RELEASE
+# ==================================================================================== #
+
+# The release workflow runs these when a tag is pushed. VERSION is the tag,
+# such as v0.2.0.
+MODULE = $(shell go list -m)
+
+## release/notes: print the CHANGELOG section of VERSION, the GitHub release's notes
+.PHONY: release/notes
+release/notes:
+	@test -n "$(VERSION)" || { echo "set VERSION, such as VERSION=v0.2.0" >&2; exit 1; }
+	@notes=$$(awk -v heading="## $(VERSION) " ' \
+		index($$0, "## ") == 1 { inside = index($$0, heading) == 1; next } \
+		inside && !started && $$0 == "" { next } \
+		inside { started = 1; print }' CHANGELOG.md); \
+		if [ -z "$$notes" ]; then echo "CHANGELOG.md has no section for $(VERSION)" >&2; exit 1; fi; \
+		printf '%s\n' "$$notes"
+
+## release/proxy: wait until proxy.golang.org serves VERSION, as a new user fetches it, and list its module zip
+.PHONY: release/proxy
+release/proxy:
+	@test -n "$(VERSION)" || { echo "set VERSION, such as VERSION=v0.2.0" >&2; exit 1; }
+	@cache=$$(mktemp -d) && trap 'rm -rf "$$cache"' EXIT && \
+		for attempt in 1 2 3 4 5 6 7 8 9 10; do \
+			echo "asking proxy.golang.org for $(MODULE)@$(VERSION) in a minute (attempt $$attempt)"; \
+			sleep 60; \
+			if info=$$(cd "$$cache" && GOMODCACHE="$$cache/mod" GOFLAGS=-modcacherw GOPROXY=https://proxy.golang.org \
+				go mod download -json $(MODULE)@$(VERSION) 2>/dev/null); then \
+				zip=$$(printf '%s' "$$info" | sed -n 's/^[[:space:]]*"Zip": "\(.*\)",$$/\1/p'); \
+				echo "proxy.golang.org serves $(MODULE)@$(VERSION), checked against sum.golang.org:"; \
+				unzip -l "$$zip" | sed 's|$(MODULE)@$(VERSION)/||'; \
+				exit 0; \
+			fi; \
+		done; \
+		echo "proxy.golang.org doesn't serve $(MODULE)@$(VERSION) after 10 attempts" >&2; exit 1
