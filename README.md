@@ -613,7 +613,8 @@ go run . openapi:generate --check --strict
 golangci-lint and govulncheck are pinned in `tools/go.mod`, a module of
 its own, so that they stay out of the requirements of an application that
 installs the package. golangci-lint runs its default linters, staticcheck
-among them, as `.golangci.yml` sets. Upgrade one there:
+among them, and two rules of revive that keep every exported identifier
+and every package documented, as `.golangci.yml` sets. Upgrade one there:
 
 ```sh
 cd tools && go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest

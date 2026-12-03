@@ -1,9 +1,23 @@
 version: "2"
 
 # The default linters: errcheck, govet, ineffassign, staticcheck, unused.
+# revive adds two rules, so that what pkg.go.dev shows stays documented:
+# every exported identifier has a doc comment that starts with its name,
+# and every package has a package comment.
 linters:
+  enable:
+    - revive
+  settings:
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
   exclusions:
     rules:
+      # The example is an application, not an API that anyone imports: a
+      # comment on routes.API or services.New would only restate the name.
+      - path: ^example/
+        linters: [revive]
       # The command's counts go to the console's standard error, where a
       # failed write has nowhere to be reported.
       - path: ^command\.go$
