@@ -226,6 +226,9 @@ value must be to count, the description ends with "Ignored when it isn't
 valid.", and the parameter is marked `x-lenient: true`, so a contract test
 can tell a rule from a filter.
 
+A pointer field, such as `*int64`, makes its parameter optional, not
+nullable: a query string can't send null, so the schema doesn't allow it.
+
 ### Patterns
 
 `rule.Regex` takes Go's RE2 syntax, and `pattern` is ECMA-262, which many

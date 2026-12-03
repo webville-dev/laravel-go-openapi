@@ -5,6 +5,7 @@ package spec
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 )
 
@@ -303,6 +304,48 @@ func Nullable(s *Schema) *Schema {
 	}
 
 	return &Schema{AnyOf: []*Schema{s, {Type: "null"}}}
+}
+
+// NonNull undoes [Nullable]: it returns s without null among its values,
+// for a value that can't be null, such as a query parameter.
+func NonNull(s *Schema) *Schema {
+	if types, ok := s.Type.([]string); ok && slices.Contains(types, "null") {
+		copied := *s
+		types = slices.DeleteFunc(slices.Clone(types), func(t string) bool { return t == "null" })
+		copied.Type = types
+		if len(types) == 1 {
+			copied.Type = types[0]
+		}
+		if copied.Enum != nil {
+			copied.Enum = slices.DeleteFunc(slices.Clone(copied.Enum), func(v any) bool { return v == nil })
+		}
+
+		return &copied
+	}
+
+	isNull := func(member *Schema) bool { return reflect.DeepEqual(*member, Schema{Type: "null"}) }
+	if !slices.ContainsFunc(s.AnyOf, isNull) {
+		return s
+	}
+	copied := *s
+	copied.AnyOf = slices.DeleteFunc(slices.Clone(s.AnyOf), isNull)
+	if len(copied.AnyOf) != 1 {
+		return &copied
+	}
+	only := copied.AnyOf[0]
+	copied.AnyOf = nil
+	switch {
+	case reflect.DeepEqual(copied, Schema{}):
+		return only
+	case reflect.DeepEqual(*only, Schema{Ref: only.Ref}):
+		// A reference may stand beside the wrapper's keywords.
+		copied.Ref = only.Ref
+
+		return &copied
+	}
+	copied.AnyOf = []*Schema{only}
+
+	return &copied
 }
 
 // Ref returns a reference to the named component schema.

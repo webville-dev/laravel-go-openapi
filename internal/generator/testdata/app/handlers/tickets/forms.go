@@ -28,6 +28,10 @@ type Filters struct {
 	Limit int `json:"limit"`
 	// Search keeps the tickets whose subject holds this text.
 	Search string `json:"search"`
+	// MinPriority keeps the tickets of at least this priority.
+	MinPriority *int64 `json:"min_priority"`
+	// Except leaves out the tickets in this status.
+	Except *models.Status `json:"except"`
 }
 
 // Range is a span of days.

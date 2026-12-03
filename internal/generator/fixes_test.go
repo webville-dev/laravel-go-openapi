@@ -446,6 +446,11 @@ func TestOptionalQueryParametersAreMarkedLenient(t *testing.T) {
 		"schema": map[string]string{"type": "string"},
 	})
 
+	// A pointer makes a parameter optional. A query string can't send
+	// null, so the schema doesn't allow it.
+	equal(t, "min_priority's schema", doc.parameter("/api/tickets", "get", "min_priority")["schema"], map[string]any{"type": "integer", "format": "int64"})
+	equal(t, "except's schema", doc.parameter("/api/tickets", "get", "except")["schema"], map[string]any{"$ref": "#/components/schemas/Status"})
+
 	// A required parameter fails the request, and is never ignored.
 	team := doc.parameter("/api/tickets", "get", "team")
 	equal(t, "team's marker", team["x-lenient"], nil)

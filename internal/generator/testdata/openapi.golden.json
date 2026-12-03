@@ -139,6 +139,25 @@
             }
           },
           {
+            "name": "min_priority",
+            "in": "query",
+            "description": "Keeps the tickets of at least this priority.\n\nIgnored when it isn't valid.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "x-lenient": true
+          },
+          {
+            "name": "except",
+            "in": "query",
+            "description": "Leaves out the tickets in this status.\n\nIgnored when it isn't valid.",
+            "schema": {
+              "$ref": "#/components/schemas/Status"
+            },
+            "x-lenient": true
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "The cursor of the page to read, from `next_cursor` or `prev_cursor`. Leave it out for the first page. A page holds 25 items.",

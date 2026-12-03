@@ -743,7 +743,9 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 		// inside its schema.
 		copied := *schema
 		p.Description, copied.Description = copied.Description, ""
-		p.Schema = &copied
+		// A pointer only makes the parameter optional: a query string
+		// can't send null.
+		p.Schema = spec.NonNull(&copied)
 		switch kind(field.v.Type()) {
 		case kindArray:
 			p.Name += "[]"
