@@ -660,7 +660,12 @@ func (g *generator) constrainString(out *spec.Schema, rules *fieldRules, name st
 
 	patterns := slices.Clone(rules.patterns)
 	switch {
-	case g.cfg.ExactLengths || slices.Contains(untrimmed, name):
+	// Beside a pattern of the field's own, the limits are plain lengths,
+	// since client generators such as orval can't combine two patterns.
+	// They are exact for a pattern that rejects surrounding whitespace, as
+	// a slug's does, and otherwise stricter than Laravel only for text
+	// padded past the limit.
+	case g.cfg.ExactLengths || slices.Contains(untrimmed, name) || len(patterns) > 0:
 		if lo > 0 {
 			out.MinLength = new(lo)
 		}

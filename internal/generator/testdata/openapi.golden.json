@@ -1007,16 +1007,10 @@
             ]
           },
           "code": {
-            "description": "Must be exactly 6 characters, not counting surrounding whitespace.",
             "type": "string",
-            "allOf": [
-              {
-                "pattern": "^[\\s\\x85\\xA0]*(?:[^\\s\\x85\\xA0][\\s\\S]{4,4}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$"
-              },
-              {
-                "pattern": "^[0-9A-Z]+$"
-              }
-            ],
+            "pattern": "^[0-9A-Z]+$",
+            "minLength": 6,
+            "maxLength": 6,
             "not": {
               "enum": [
                 "AAAAAA",

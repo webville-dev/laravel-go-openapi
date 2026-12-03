@@ -154,10 +154,13 @@ func TestPatternsAreWrittenForECMA262(t *testing.T) {
 	// other rules are still written.
 	motto := doc.schema("StoreTeam", "properties", "motto").(map[string]any)
 	equal(t, "motto's x-rules", motto["x-rules"], []string{`regex:(?m)^\pL+$`})
-	equal(t, "motto's patterns", motto["allOf"], []map[string]string{
-		{"pattern": `^[\s\x85\xA0]*[\s\S]{0,40}[\s\x85\xA0]*$`},
-		{"pattern": `^[^\t\n\f\r ]`},
-	})
+	// Beside a pattern of its own, the length is a plain maxLength rather
+	// than a second pattern, which client generators such as orval can't
+	// combine.
+	equal(t, "motto's pattern", motto["pattern"], `^[^\t\n\f\r ]`)
+	equal(t, "motto's maxLength", motto["maxLength"], 40)
+	equal(t, "motto's patterns", motto["allOf"], nil)
+	equal(t, "motto's description", motto["description"], "Checked line by line, which no pattern in the document says.")
 	doc.wantWarnings(`handlers/patterns/patterns.go:26: POST /api/teams: the pattern (?m)^\pL+$ can't be written as an ECMA-262 pattern ((?m) anchors a line, which the two dialects can't both say): it is listed in x-rules instead`)
 }
 

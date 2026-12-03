@@ -293,7 +293,11 @@ stated in the description:
 ```
 
 Fields that Laravel doesn't trim (`password`, `password_confirmation`,
-`current_password`) get plain `minLength` and `maxLength`. A limit over
+`current_password`) get plain `minLength` and `maxLength`, and so do fields
+with a `Regex` of their own: two patterns would need an `allOf`, which
+client generators such as orval turn into code that doesn't compile. For a
+pattern that rejects surrounding whitespace, such as a slug's, the plain
+lengths are exact. A limit over
 1000 characters is more than a pattern can count and goes to `x-rules`. If
 the application removed the `TrimStrings` middleware, set
 `ExactLengths: true` for plain `minLength` and `maxLength` everywhere.
