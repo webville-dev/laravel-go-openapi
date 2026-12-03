@@ -95,33 +95,27 @@ func TestTheCommittedDocumentIsUpToDate(t *testing.T) {
 
 ## Options
 
-| Option | Default | Environment | |
-| --- | --- | --- | --- |
-| `Title`, `Version`, `Description` | `API`, `1.0.0`, none | | The document's `info` |
-| `Servers` | none | | Base URLs, such as `https://api.example.com` |
-| `Output` | `docs/openapi.json` | | Where the command writes |
-| `Spec` | none | | The `embed.FS` holding the document. Without it, the route reads `Output` from disk |
-| `UI` | `openapi.Scalar` | `OPENAPI_UI` | The page at `Path`: `openapi.Scalar` or `openapi.SwaggerUI` |
-| `Path` | `/docs/api` | `OPENAPI_DOCS_PATH` | Where the UI is served |
-| `SpecPath` | `/docs/openapi.json` | `OPENAPI_SPEC_PATH` | Where the document is served |
-| `Middleware` | none | | Runs before both routes, such as to admit only staff |
-| `Disabled` | `false` | `OPENAPI_DOCS=false` | Leaves both routes out and keeps the command |
-| `Include` | the API group's routes | | Reports whether a route is documented |
-| `ExactLengths` | `false` | | See [Trimmed lengths](#trimmed-lengths) |
-| `SessionCookie` | `laravel_session` | | The cookie named by the session security scheme |
-| `RequireSummaries` | `false` | | Makes each handler without a summary a warning (see [Summaries](#summaries)) |
-| `Tags` | none | | The order and descriptions of the groups (see [Tags](#tags)) |
-
-A variable, when set, overrides its option.
+| Option | Default | |
+| --- | --- | --- |
+| `Title`, `Version`, `Description` | `API`, `1.0.0`, none | The document's `info` |
+| `Servers` | none | Base URLs, such as `https://api.example.com` |
+| `Output` | `docs/openapi.json` | Where the command writes |
+| `Spec` | none | The `embed.FS` holding the document. Without it, the route reads `Output` from disk |
+| `UI` | `openapi.Scalar` | The page at `Path`: `openapi.Scalar` or `openapi.SwaggerUI` |
+| `Path` | `/docs/api` | Where the UI is served |
+| `SpecPath` | `/docs/openapi.json` | Where the document is served |
+| `Middleware` | none | Runs before both routes, such as to admit only staff |
+| `Disabled` | `false` | Leaves both routes out and keeps the command. `OPENAPI_DOCS=false` does the same, such as in production |
+| `Include` | the API group's routes | Reports whether a route is documented |
+| `ExactLengths` | `false` | See [Trimmed lengths](#trimmed-lengths) |
+| `SessionCookie` | `laravel_session` | The cookie named by the session security scheme |
+| `RequireSummaries` | `false` | Makes each handler without a summary a warning (see [Summaries](#summaries)) |
+| `Tags` | none | The order and descriptions of the groups (see [Tags](#tags)) |
 
 ### Choosing the UI
 
 ```go
 openapi.New(openapi.Options{UI: openapi.SwaggerUI})
-```
-
-```sh
-OPENAPI_UI=swagger   # or scalar; overrides Options.UI
 ```
 
 Both UIs load the same document from `SpecPath`. Each is loaded from

@@ -42,29 +42,20 @@ func app(t *testing.T, options openapi.Options, env map[string]string) (*laravel
 	}, laraveltest.Env(env)), root
 }
 
-func TestTheOptionAndTheEnvironmentChooseTheUI(t *testing.T) {
+func TestTheOptionChoosesTheUI(t *testing.T) {
 	cases := []struct {
 		name   string
 		option openapi.UI
-		env    string
 		want   string
 		not    string
 	}{
-		{"Scalar unless told otherwise", "", "", scalarScript, "swagger-ui"},
-		{"the Scalar option", openapi.Scalar, "", scalarScript, "swagger-ui"},
-		{"the Swagger UI option", openapi.SwaggerUI, "", swaggerScript, "scalar"},
-		{"the variable alone", "", "swagger", swaggerScript, "scalar"},
-		{"the variable over the option", openapi.SwaggerUI, "scalar", scalarScript, "swagger-ui"},
-		{"the variable in capitals", openapi.Scalar, "SWAGGER", swaggerScript, "scalar"},
-		{"the variable as swagger-ui", "", "swagger-ui", swaggerScript, "scalar"},
+		{"Scalar unless told otherwise", "", scalarScript, "swagger-ui"},
+		{"the Scalar option", openapi.Scalar, scalarScript, "swagger-ui"},
+		{"the Swagger UI option", openapi.SwaggerUI, swaggerScript, "scalar"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := map[string]string{}
-			if tc.env != "" {
-				env["OPENAPI_UI"] = tc.env
-			}
-			client, _ := app(t, openapi.Options{Title: "Shop", UI: tc.option}, env)
+			client, _ := app(t, openapi.Options{Title: "Shop", UI: tc.option}, nil)
 
 			page := client.Get("/docs/api").AssertOK()
 			for _, want := range []string{tc.want, `url: "/docs/openapi.json"`, "<title>Shop documentation</title>"} {
@@ -83,19 +74,9 @@ func TestTheOptionAndTheEnvironmentChooseTheUI(t *testing.T) {
 }
 
 func TestAnUnknownUIStopsTheApplicationStarting(t *testing.T) {
-	for name, options := range map[string]laravel.Options{
-		"from the option": {Packages: []laravel.Package{openapi.New(openapi.Options{UI: "redoc"})}},
-		"from the variable": {
-			Packages: []laravel.Package{openapi.New()},
-			Env:      config.NewEnv(map[string]string{"OPENAPI_UI": "redoc"}),
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := laravel.New(options)
-			if err == nil || !strings.Contains(err.Error(), `the documentation's UI is "redoc"`) {
-				t.Errorf("the error is %v", err)
-			}
-		})
+	_, err := laravel.New(laravel.Options{Packages: []laravel.Package{openapi.New(openapi.Options{UI: "redoc"})}})
+	if err == nil || !strings.Contains(err.Error(), `the documentation's UI is "redoc"`) {
+		t.Errorf("the error is %v", err)
 	}
 }
 
@@ -110,19 +91,6 @@ func TestThePathsCanBeMoved(t *testing.T) {
 		client.Get("/reference/spec.json").AssertNotFound().AssertJSONPath("message", "The OpenAPI document hasn't been generated. Run the openapi:generate command.")
 		client.Get("/docs/api").AssertNotFound()
 		client.Get("/docs/openapi.json").AssertNotFound()
-	})
-
-	t.Run("by the environment", func(t *testing.T) {
-		client, _ := app(t, openapi.Options{Path: "/reference"}, map[string]string{
-			"OPENAPI_DOCS_PATH": "/developers",
-			"OPENAPI_SPEC_PATH": "/developers/openapi.json",
-		})
-
-		page := client.Get("/developers").AssertOK()
-		if !strings.Contains(page.Body, `url: "/developers/openapi.json"`) {
-			t.Errorf("the page doesn't load the moved document:\n%s", page.Body)
-		}
-		client.Get("/reference").AssertNotFound()
 	})
 
 	t.Run("but not to the same path", func(t *testing.T) {

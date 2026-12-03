@@ -68,13 +68,11 @@ type Options struct {
 	Spec fs.FS
 
 	// UI chooses the page at Path: [Scalar], the default, or [SwaggerUI].
-	// The OPENAPI_UI variable overrides it.
 	UI UI
-	// Path is where the UI is served, /docs/api unless set. The
-	// OPENAPI_DOCS_PATH variable overrides it.
+	// Path is where the UI is served, /docs/api unless set.
 	Path string
 	// SpecPath is where the document is served, /docs/openapi.json unless
-	// set. The OPENAPI_SPEC_PATH variable overrides it.
+	// set.
 	SpecPath string
 	// Middleware runs before the two routes, such as to let only signed-in
 	// staff read the documentation.
@@ -135,20 +133,15 @@ func New(options ...Options) *Package {
 
 // Register adds the command and the documentation's routes.
 func (p *Package) Register(app *laravel.Registrar) error {
-	env := app.Env()
 	settings := p.options
 	settings.Output = cmp.Or(settings.Output, "docs/openapi.json")
-	settings.UI = UI(strings.ToLower(env.String("OPENAPI_UI", string(cmp.Or(settings.UI, Scalar)))))
-	settings.Path = cleanPath(env.String("OPENAPI_DOCS_PATH", cmp.Or(settings.Path, "/docs/api")))
-	settings.SpecPath = cleanPath(env.String("OPENAPI_SPEC_PATH", cmp.Or(settings.SpecPath, "/docs/openapi.json")))
-	settings.Disabled = !env.Bool("OPENAPI_DOCS", !settings.Disabled)
+	settings.UI = cmp.Or(settings.UI, Scalar)
+	settings.Path = cleanPath(cmp.Or(settings.Path, "/docs/api"))
+	settings.SpecPath = cleanPath(cmp.Or(settings.SpecPath, "/docs/openapi.json"))
+	settings.Disabled = !app.Env().Bool("OPENAPI_DOCS", !settings.Disabled)
 
-	switch settings.UI {
-	case Scalar, SwaggerUI:
-	case "swagger-ui", "swaggerui":
-		settings.UI = SwaggerUI
-	default:
-		return fmt.Errorf("the documentation's UI is %q: set OPENAPI_UI or Options.UI to %q or %q", settings.UI, Scalar, SwaggerUI)
+	if settings.UI != Scalar && settings.UI != SwaggerUI {
+		return fmt.Errorf("the documentation's UI is %q: set Options.UI to openapi.Scalar or openapi.SwaggerUI", settings.UI)
 	}
 	if settings.Path == settings.SpecPath {
 		return fmt.Errorf("the UI and the document are both served at %s: give Options.Path and Options.SpecPath different paths", settings.Path)

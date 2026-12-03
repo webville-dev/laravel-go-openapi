@@ -327,41 +327,22 @@ func TestTheDocumentAcceptsWhatTheAPIAccepts(t *testing.T) {
 	}
 }
 
-func TestTheDocumentationShowsTheChosenUI(t *testing.T) {
+func TestTheDocumentationServesTheCommittedDocument(t *testing.T) {
 	committed, err := os.ReadFile(documentPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	client := tests.New(t)
 
-	cases := []struct {
-		name, setting string
-		script        string
-	}{
-		{"Scalar by default", "", "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"},
-		{"Scalar when named", "scalar", "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"},
-		{"Swagger UI when named", "swagger", "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"},
+	page := client.Get("/docs/api").AssertOK()
+	for _, want := range []string{"https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1", `url: "/docs/openapi.json"`} {
+		if !strings.Contains(page.Body, want) {
+			t.Errorf("the page doesn't contain %s:\n%s", want, page.Body)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			env := map[string]string{}
-			if tc.setting != "" {
-				env["OPENAPI_UI"] = tc.setting
-			}
-			client := tests.New(t, laraveltest.Env(env))
-
-			// Whichever UI is chosen loads the same document, which is the
-			// committed one.
-			page := client.Get("/docs/api").AssertOK()
-			for _, want := range []string{tc.script, `url: "/docs/openapi.json"`} {
-				if !strings.Contains(page.Body, want) {
-					t.Errorf("the page doesn't contain %s:\n%s", want, page.Body)
-				}
-			}
-			res := client.Get("/docs/openapi.json").AssertOK().AssertHeader("Content-Type", "application/json")
-			if res.Body != string(committed) {
-				t.Error("/docs/openapi.json doesn't serve the committed document")
-			}
-		})
+	res := client.Get("/docs/openapi.json").AssertOK().AssertHeader("Content-Type", "application/json")
+	if res.Body != string(committed) {
+		t.Error("/docs/openapi.json doesn't serve the committed document")
 	}
 }
 
