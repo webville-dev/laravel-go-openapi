@@ -44,8 +44,9 @@ jobs:
         run: make vuln
 
   # Catches what changes while nothing here does: an advisory published
-  # against a dependency, or a go.laravel.com release that users resolve to
-  # before go.mod's minimum is raised.
+  # against a dependency, a go.laravel.com release that users resolve to
+  # before go.mod's minimum is raised, or a docs UI whose committed files
+  # are no longer what its publisher serves for the version.
   weekly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -67,6 +68,13 @@ jobs:
         run: make vuln
       - name: newest go.laravel.com
         run: make test/latest
+      # Downloads both docs UIs again and compares them with the committed
+      # files. Weekly, because it needs npm and GitHub to answer.
+      - name: docs UIs
+        run: make ui/check
+        env:
+          # Lifts GitHub's limit on the requests that find Scalar's release.
+          GITHUB_TOKEN: ${{ github.token }}
 
   # Windows checks files out with CRLF line endings and words its errors
   # differently. The tests and the example's document have to come out the

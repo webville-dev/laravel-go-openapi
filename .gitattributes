@@ -7,3 +7,12 @@ example/docs/openapi.json text eol=lf
 internal/generator/testdata/*.golden.* linguist-generated
 example/docs/openapi.json              linguist-generated
 example/package-lock.json              linguist-generated
+
+# The docs UIs are their publishers' bytes, written by make ui/update and
+# compared by make ui/check: no line-ending conversion on any checkout.
+*.gz                                       binary
+swaggerui/LICENSE                          -text
+swaggerui/NOTICE                           -text
+swaggerui/swagger-ui-bundle.js.LICENSE.txt -text
+scalarui/LICENSE                           -text
+scalarui/THIRD_PARTY_NOTICES               -text

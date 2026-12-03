@@ -6,6 +6,12 @@
 TOOL := go tool -modfile=$(CURDIR)/tools/go.mod
 FUZZTIME ?= 1m
 
+# The versions of the docs UIs, which make ui/update writes to the swaggerui
+# and scalarui packages and to docs.go. Raise them here and nowhere else.
+SWAGGER_UI_VERSION := 5.36.0
+SCALAR_VERSION := 1.86.1
+UIUPDATE := go run ./uiupdate -swagger-ui $(SWAGGER_UI_VERSION) -scalar $(SCALAR_VERSION)
+
 ## help: print this help message
 .PHONY: help
 help:
@@ -29,8 +35,10 @@ audit/package:
 	@unformatted=$$(git ls-files -z '*.go' | xargs -0 gofmt -l); \
 		if [ -n "$$unformatted" ]; then echo "gofmt:"; echo "$$unformatted"; exit 1; fi
 	go vet ./...
+	cd tools && go vet ./...
 	go test -count=1 -coverpkg=./... ./...
 	$(TOOL) golangci-lint run ./...
+	cd tools && $(TOOL) golangci-lint run ./...
 
 ## audit/example: tidy, vet and lint the example, and check its document is up to date
 .PHONY: audit/example
@@ -80,7 +88,19 @@ test/cover:
 .PHONY: lint
 lint:
 	$(TOOL) golangci-lint run ./...
+	cd tools && $(TOOL) golangci-lint run ./...
 	cd example && $(TOOL) golangci-lint run ./...
+
+## ui/check: check the docs UIs' files are what make ui/update writes now, which needs the network
+.PHONY: ui/check
+ui/check:
+	@copy=$$(mktemp -d) && trap 'rm -rf "$$copy"' EXIT && \
+		git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$$copy" && \
+		(cd tools && $(UIUPDATE) -root "$$copy") && \
+		diff -r "$$copy/swaggerui" swaggerui && \
+		diff -r "$$copy/scalarui" scalarui && \
+		diff "$$copy/docs.go" docs.go && \
+		echo "the docs UIs are up to date"
 
 ## fuzz: search for new fuzz inputs, FUZZTIME (default 1m) per target
 .PHONY: fuzz
@@ -104,6 +124,11 @@ tidy:
 .PHONY: golden
 golden:
 	go test ./internal/generator -update
+
+## ui/update: download the docs UIs at SWAGGER_UI_VERSION and SCALAR_VERSION into swaggerui and scalarui
+.PHONY: ui/update
+ui/update:
+	cd tools && $(UIUPDATE) -root "$(CURDIR)"
 
 ## generate: write the example's document
 .PHONY: generate
