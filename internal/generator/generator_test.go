@@ -73,11 +73,7 @@ func withDefaults(cfg generator.Config) generator.Config {
 func generate(t *testing.T, cfg generator.Config) *generator.Result {
 	t.Helper()
 
-	dir, err := filepath.Abs("testdata/app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Dir = dir
+	cfg.Dir = generator.Fixture(t, "app")
 	result, err := generator.Generate(withDefaults(cfg), routes)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +212,7 @@ func TestSourceThatCantBeLoadedIsAnErrorThatSaysWhy(t *testing.T) {
 	t.Run("no go command", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		t.Setenv("GOPACKAGESDRIVER", "off")
-		err := failure(t, "testdata/app")
+		err := failure(t, generator.Fixture(t, "app"))
 
 		if !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "openapi: reading the application's source needs the go command, which isn't on the PATH: ") {
 			t.Errorf("the error is %q, want one that names the go command and wraps exec.ErrNotFound", err)
@@ -249,7 +245,7 @@ func TestSourceThatCantBeLoadedIsAnErrorThatSaysWhy(t *testing.T) {
 // A handler whose package has no source to read, such as one that a test
 // registered, costs its own route a warning and not the whole document.
 func TestAHandlerWithoutSourceIsAWarning(t *testing.T) {
-	result, err := generator.Generate(withDefaults(generator.Config{Dir: "testdata/app"}), []web.Route{
+	result, err := generator.Generate(withDefaults(generator.Config{Dir: generator.Fixture(t, "app")}), []web.Route{
 		{URI: "/api/health", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.health", JSON: true},
 		{URI: "/api/gone", Methods: []string{"GET", "HEAD"}, Handler: "fixture/nowhere.Show", JSON: true},
 		{URI: "/api/inline", Methods: []string{"GET", "HEAD"}, Handler: "fixture/nowhere_test.TestIt.func1", JSON: true},

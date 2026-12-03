@@ -16,7 +16,7 @@ func TestAPanicInTheGeneratorIsAnErrorThatNamesTheRoute(t *testing.T) {
 	closure = nil
 	t.Cleanup(func() { closure = pattern })
 
-	result, err := Generate(Config{Dir: "testdata/app"}, []web.Route{
+	result, err := Generate(Config{Dir: Fixture(t, "app")}, []web.Route{
 		{URI: "/api/health", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.health", JSON: true},
 	})
 	if err == nil || result != nil {
@@ -37,12 +37,13 @@ func TestAPanicInTheGeneratorIsAnErrorThatNamesTheRoute(t *testing.T) {
 // Include is the caller's function, so its panic is the caller's to see:
 // as an error it would be reported as the generator's bug.
 func TestAPanicInIncludeIsNotCaught(t *testing.T) {
+	dir := Fixture(t, "app")
 	defer func() {
 		if cause := recover(); cause != "the application's own" {
 			t.Errorf("Generate recovered the panic, or panicked with %v", cause)
 		}
 	}()
 
-	_, err := Generate(Config{Dir: "testdata/app", Include: func(web.Route) bool { panic("the application's own") }}, []web.Route{{URI: "/api/health"}})
+	_, err := Generate(Config{Dir: dir, Include: func(web.Route) bool { panic("the application's own") }}, []web.Route{{URI: "/api/health"}})
 	t.Errorf("Generate returned %v, want the panic", err)
 }

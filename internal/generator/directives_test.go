@@ -1,7 +1,6 @@
 package generator_test
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,7 +22,7 @@ var annotated = []web.Route{
 // A directive says what the code can't, and the document has no warnings
 // left.
 func TestDirectivesSayWhatTheCodeCant(t *testing.T) {
-	cfg := generator.Config{Dir: "testdata/app"}
+	cfg := generator.Config{Dir: generator.Fixture(t, "app")}
 	result, err := generator.Generate(withDefaults(cfg), annotated)
 	if err != nil {
 		t.Fatal(err)
@@ -230,14 +229,14 @@ var misused = []web.Route{
 // Every directive that is misspelled, misplaced, malformed, redundant, or
 // at odds with the code is reported.
 func TestMisusedDirectivesAreReported(t *testing.T) {
-	doc := documentIn(t, "testdata/misuse", generator.Config{}, misused...)
+	doc := documentIn(t, generator.Fixture(t, "misuse"), generator.Config{}, misused...)
 
 	golden(t, "misuse.golden.txt", strings.Join(doc.warnings, "\n")+"\n")
 }
 
 // A fact that the code proves beats a directive.
 func TestTheCodeBeatsADirective(t *testing.T) {
-	doc := documentIn(t, "testdata/misuse", generator.Config{}, misused...)
+	doc := documentIn(t, generator.Fixture(t, "misuse"), generator.Config{}, misused...)
 	property := func(component, name string, path ...string) any {
 		return doc.schema(component, append([]string{"properties", name}, path...)...)
 	}
@@ -265,10 +264,7 @@ func TestTheCodeBeatsADirective(t *testing.T) {
 }
 
 func TestCoverageCountsTheSummaries(t *testing.T) {
-	dir, err := filepath.Abs("testdata/misuse")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := generator.Fixture(t, "misuse")
 	result, err := generator.Generate(withDefaults(generator.Config{Dir: dir}), misused)
 	if err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-module github.com/webville-dev/laravel-go-openapi/tools
+module tools
 
 go 1.27
 

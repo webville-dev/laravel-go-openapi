@@ -1,7 +1,6 @@
 package generator_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"go.laravel.com/web"
@@ -105,7 +104,7 @@ func TestATypeWhoseNameIsTakenIsNamedWithItsPackage(t *testing.T) {
 	doc.wantWarnings("fixture/handlers/teammembers.ChangeRole is documented as TeammembersChangeRole, as fixture/handlers/members.ChangeRole is already ChangeRole: rename one of the types to choose their names")
 
 	// The document says all the code does, so --strict lets the clash pass.
-	dir, _ := filepath.Abs("testdata/app")
+	dir := generator.Fixture(t, "app")
 	result, err := generator.Generate(withDefaults(generator.Config{Dir: dir}), []web.Route{
 		post("/api/members/{member}/role", "fixture/handlers/members.Update"),
 		post("/api/teams/{team}/members/{member}/role", "fixture/handlers/teammembers.Update"),

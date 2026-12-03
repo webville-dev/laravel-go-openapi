@@ -26,7 +26,7 @@ type document struct {
 func documentOf(t *testing.T, cfg generator.Config, routes ...web.Route) document {
 	t.Helper()
 
-	return documentIn(t, "testdata/app", cfg, routes...)
+	return documentIn(t, generator.Fixture(t, "app"), cfg, routes...)
 }
 
 // documentIn generates the document of the fixture application in dir.

@@ -18,13 +18,7 @@ The package adds:
 go get github.com/webville-dev/laravel-go-openapi
 ```
 
-This module isn't published. Until it is, point at a checkout:
-
-```
-// go.mod
-require github.com/webville-dev/laravel-go-openapi v0.0.0
-replace github.com/webville-dev/laravel-go-openapi => ../openapi
-```
+It needs Go 1.27 and `go.laravel.com` v0.1.
 
 Embed the generated document, in `docs/docs.go`:
 
