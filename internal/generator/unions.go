@@ -71,7 +71,7 @@ func (g *generator) union(d *directive) (*union, bool) {
 		u.property, args = m[1], m[2]
 	}
 
-	types, values := 0, 0
+	typeParts, valueParts := 0, 0
 	for _, part := range splitMembers(args) {
 		if part == "" {
 			return fail("a member is missing between two |")
@@ -87,14 +87,14 @@ func (g *generator) union(d *directive) (*union, bool) {
 		}
 		if value, ok := literalValue(one.text); ok {
 			one.value = value
-			values++
+			valueParts++
 		} else {
 			t, err := g.resolveType(d, one.text)
 			if err != nil {
 				return fail("it %s", err)
 			}
 			one.t = t
-			types++
+			typeParts++
 		}
 		u.members = append(u.members, one)
 	}
@@ -102,10 +102,10 @@ func (g *generator) union(d *directive) (*union, bool) {
 	switch {
 	case len(u.members) == 0:
 		return fail("it names no type or value")
-	case types > 0 && values > 0:
+	case typeParts > 0 && valueParts > 0:
 		return fail("it mixes types and values: list the types a value holds, or the values a field takes")
 	}
-	u.literal = values > 0
+	u.literal = valueParts > 0
 
 	for _, one := range u.members {
 		switch {

@@ -43,10 +43,10 @@ type generate struct {
 }
 
 // Name returns the name the command is run by.
-func (*generate) Name() string { return "openapi:generate" }
+func (cmd *generate) Name() string { return "openapi:generate" }
 
 // Description returns the line that the application's command list shows.
-func (*generate) Description() string {
+func (cmd *generate) Description() string {
 	return "Write the API's OpenAPI document from its routes and handlers"
 }
 

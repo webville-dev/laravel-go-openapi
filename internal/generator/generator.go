@@ -844,9 +844,9 @@ func (g *generator) tagList() []spec.Tag {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(g.describedBy)) {
-		if packages := g.describedBy[name]; len(packages) > 1 && listed[name] == "" {
+		if describers := g.describedBy[name]; len(describers) > 1 && listed[name] == "" {
 			g.warn(token.NoPos, fmt.Sprintf("the doc comments of %s all describe the tag %q, and the document has the first: describe it in Options.Tags",
-				strings.Join(packages, ", "), name))
+				strings.Join(describers, ", "), name))
 		}
 	}
 

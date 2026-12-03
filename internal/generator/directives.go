@@ -143,15 +143,15 @@ func (g *generator) indexDirectives(pkg *packages.Package, file *ast.File) {
 			}
 			d := &directive{name: name, args: strings.TrimSpace(args), pos: comment.Pos(), pkg: pkg}
 
-			spec, known := directiveSpecs[name]
+			def, known := directiveSpecs[name]
 			switch {
 			case !known:
 				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s isn't a directive: %s", name, suggest(name)))
 				continue
-			case spec.args > 0 && d.args == "":
+			case def.args > 0 && d.args == "":
 				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s needs %s", name, needs[name]))
 				continue
-			case spec.args < 0 && d.args != "":
+			case def.args < 0 && d.args != "":
 				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s takes no arguments: remove %q", name, d.args))
 				continue
 			}
@@ -175,12 +175,12 @@ func (g *generator) indexDirectives(pkg *packages.Package, file *ast.File) {
 			}
 			delete(found, comment)
 
-			spec := directiveSpecs[d.name]
-			if !slices.Contains(spec.sites, at) {
-				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s applies to %s, not to %s", d.name, spec.where, at))
+			def := directiveSpecs[d.name]
+			if !slices.Contains(def.sites, at) {
+				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s applies to %s, not to %s", d.name, def.where, at))
 				continue
 			}
-			if !spec.repeats && slices.ContainsFunc(into[key], func(other *directive) bool { return other.name == d.name }) {
+			if !def.repeats && slices.ContainsFunc(into[key], func(other *directive) bool { return other.name == d.name }) {
 				g.diagnose(d.pos, fmt.Sprintf("//openapi:%s is given twice: the first is used", d.name))
 				continue
 			}
