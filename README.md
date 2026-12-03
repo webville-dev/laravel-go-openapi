@@ -73,6 +73,10 @@ go run . serve                               # then open /docs/api
 Commit `docs/openapi.json`. The same source and options always give the
 same bytes: the document never reads the environment.
 
+`openapi:generate` needs write access to the directory of the output file,
+and not only to the file: it replaces the file in one step, by renaming a
+new one over it, so that the document's route never serves half of one.
+
 | Flag | Effect |
 | --- | --- |
 | `--output path` | Write to `path` instead of `Options.Output` |

@@ -111,6 +111,9 @@ type Options struct {
 	// compares. It defaults to docs/openapi.json. A relative path is
 	// relative to the application's root, the base path in its
 	// configuration. The command's --output flag replaces it for one run.
+	// The command needs to write to the file's directory, and not only to
+	// the file: it replaces the file in one step, by renaming a new one
+	// over it, so that a request never reads half a document.
 	Output string
 	// Spec holds the generated document, embedded in the binary so the
 	// routes serve it wherever the application is deployed:
