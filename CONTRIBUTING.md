@@ -350,7 +350,8 @@ four golden files pin the whole document and every warning.
   and CI use.** The root, `example` and `tools` `go.mod` files carry the same
   toolchain line; change them together.
 - **Lint and vulnerability tools are pinned in `tools/go.mod`** and run with
-  `go tool -modfile`. The README says how to upgrade them.
+  `go tool -modfile`. The README says how to upgrade them. Dependabot
+  proposes upgrades for them, the example's modules and the Actions monthly.
 - **The root module's requirements are raised by hand**, only when the code
   needs a newer version: they become the minimums of every application that
   installs the package. Users still resolve newer `go.laravel.com`

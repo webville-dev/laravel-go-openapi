@@ -1,0 +1,25 @@
+# The root module's requirements are raised by hand: they are the minimums
+# every application that installs the package gets. The weekly CI job tests
+# against the newest go.laravel.com in the meantime.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directories:
+      - /tools
+      - /example
+    schedule:
+      interval: monthly
+    ignore:
+      # The example uses the package from ../ through a replace directive.
+      - dependency-name: github.com/webville-dev/laravel-go-openapi
+    groups:
+      modules:
+        patterns: ["*"]
