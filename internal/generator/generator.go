@@ -17,6 +17,8 @@ import (
 	"go/types"
 	"maps"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -233,7 +235,10 @@ type funcDecl struct {
 // What can't be read from the source is a [Warning] in the Result, never
 // an error: the document says less, and says nothing wrong. Generate
 // returns an error, and no Result, only when the source in cfg.Dir can't
-// be loaded or doesn't compile. A handler whose package has no source at
+// be loaded or doesn't compile. The error says which: that cfg.Dir isn't
+// there, when it wraps [io/fs.ErrNotExist], or isn't in a module, that
+// there is no go command, when it wraps [exec.ErrNotFound], or what the
+// compiler's problems are, each once. A handler whose package has no source at
 // all, such as one a test registers, costs a warning for its own routes.
 //
 // A panic in the generator's own reading is a bug in this package, and
@@ -459,6 +464,17 @@ func (g *generator) load(routes []web.Route) error {
 		}
 	}
 
+	// The go command reports a root that isn't there as its own binary
+	// missing, so the root is looked at first.
+	dir := cmp.Or(g.cfg.Dir, ".")
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("openapi: reading the application's source in %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("openapi: reading the application's source in %s: it isn't a directory", dir)
+	}
+
 	loaded, err := packages.Load(&packages.Config{
 		Dir:  g.cfg.Dir,
 		Fset: g.fset,
@@ -466,10 +482,16 @@ func (g *generator) load(routes []web.Route) error {
 			packages.NeedTypes | packages.NeedTypesSizes | packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedModule,
 	}, patterns...)
 	if err != nil {
-		return fmt.Errorf("openapi: reading the application's source in %s: %w", g.cfg.Dir, err)
+		if _, missing := exec.LookPath("go"); missing != nil {
+			return fmt.Errorf("openapi: reading the application's source needs the go command, which isn't on the PATH: %w", missing)
+		}
+
+		// The loader's error is text alone, with nothing in it to match,
+		// so it isn't wrapped.
+		return fmt.Errorf("openapi: reading the application's source in %s: %v", dir, err)
 	}
 
-	var problems []string
+	var problems []packages.Error
 	for _, pkg := range loaded {
 		// A handler in a package that has no source to read, such as one a
 		// test registered, costs its own route's documentation and a
@@ -477,9 +499,7 @@ func (g *generator) load(routes []web.Route) error {
 		if len(pkg.GoFiles) == 0 && slices.Contains(patterns[1:], pkg.PkgPath) {
 			continue
 		}
-		for _, problem := range pkg.Errors {
-			problems = append(problems, problem.Error())
-		}
+		problems = append(problems, pkg.Errors...)
 		if pkg.Types == nil || pkg.TypesInfo == nil {
 			continue
 		}
@@ -488,11 +508,61 @@ func (g *generator) load(routes []web.Route) error {
 			g.index(pkg, file)
 		}
 	}
-	if len(problems) > 0 {
-		return fmt.Errorf("openapi: the application's source doesn't compile, so its handlers can't be read:\n%s", strings.Join(problems, "\n"))
+
+	return loadError(dir, problems)
+}
+
+// loadError returns the error for the problems that loading the packages
+// in dir met, or nil when there are none. Each problem is there once: the
+// go command compiles a package to list it, and the type checker then
+// reports the same mistakes with the file's whole path, so the go
+// command's copy is left out.
+func loadError(dir string, problems []packages.Error) error {
+	compiled := slices.ContainsFunc(problems, func(problem packages.Error) bool {
+		return problem.Kind == packages.ParseError || problem.Kind == packages.TypeError
+	})
+	var lines []string
+	for _, problem := range problems {
+		// The compiler's output, as the go command passes it on, starts
+		// with the package: "# shop".
+		echoed := problem.Kind == packages.ListError && strings.HasPrefix(problem.Msg, "# ")
+		if compiled && echoed {
+			continue
+		}
+		if line := problem.Error(); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
 	}
 
-	return nil
+	switch {
+	case len(lines) == 0:
+		return nil
+	case compiled:
+		return fmt.Errorf("openapi: the application's source doesn't compile, so its handlers can't be read:\n%s", strings.Join(lines, "\n"))
+	case !inModule(dir):
+		return fmt.Errorf("openapi: %s isn't in a Go module, so its packages can't be loaded: there is no go.mod there or in a directory above it", dir)
+	}
+
+	return fmt.Errorf("openapi: the application's packages in %s can't be loaded, so its handlers can't be read:\n%s", dir, strings.Join(lines, "\n"))
+}
+
+// inModule reports whether dir or a directory above it has a go.mod,
+// which is where the go command looks for one.
+func inModule(dir string) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // index records the declarations and doc comments of file.

@@ -2,9 +2,12 @@ package generator_test
 
 import (
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -159,11 +162,81 @@ func TestIncludeChoosesTheRoutes(t *testing.T) {
 	}
 }
 
-func TestSourceThatDoesntCompileIsAnError(t *testing.T) {
-	_, err := generator.Generate(withDefaults(generator.Config{Dir: t.TempDir()}), routes)
-	if err == nil {
-		t.Fatal("generating from a directory with no Go module succeeded")
+// Source that can't be loaded is an error, and each way of failing says
+// which it is: none of them is the source not compiling but the last.
+func TestSourceThatCantBeLoadedIsAnErrorThatSaysWhy(t *testing.T) {
+	failure := func(t *testing.T, dir string) error {
+		t.Helper()
+
+		result, err := generator.Generate(withDefaults(generator.Config{Dir: dir}), routes)
+		if err == nil || result != nil {
+			t.Fatalf("the result is %v and the error is %v, want no result and an error", result, err)
+		}
+
+		return err
 	}
+
+	t.Run("a directory that isn't there", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "gone")
+		err := failure(t, dir)
+
+		if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "openapi: reading the application's source in "+dir+": ") {
+			t.Errorf("the error is %q, want one that names the directory and wraps fs.ErrNotExist", err)
+		}
+	})
+
+	t.Run("a file where the directory would be", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "main.go")
+		if err := os.WriteFile(file, []byte("package main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := failure(t, file)
+
+		if want := "openapi: reading the application's source in " + file + ": it isn't a directory"; err.Error() != want {
+			t.Errorf("the error is %q, want %q", err, want)
+		}
+	})
+
+	t.Run("a directory outside any module", func(t *testing.T) {
+		dir := t.TempDir()
+		err := failure(t, dir)
+
+		if want := "openapi: " + dir + " isn't in a Go module, so its packages can't be loaded: there is no go.mod there or in a directory above it"; err.Error() != want {
+			t.Errorf("the error is %q, want %q", err, want)
+		}
+	})
+
+	t.Run("no go command", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		t.Setenv("GOPACKAGESDRIVER", "off")
+		err := failure(t, "testdata/app")
+
+		if !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "openapi: reading the application's source needs the go command, which isn't on the PATH: ") {
+			t.Errorf("the error is %q, want one that names the go command and wraps exec.ErrNotFound", err)
+		}
+	})
+
+	t.Run("source that doesn't compile", func(t *testing.T) {
+		dir := t.TempDir()
+		for name, content := range map[string]string{
+			"go.mod": "module shop\n\ngo 1.27\n",
+			"bad.go": "package shop\n\nfunc F() int { return \"x\" }\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := failure(t, dir)
+
+		// go list and the type checker both report the mistake. It is
+		// there once, in the type checker's words, which have the file's
+		// whole path.
+		want := "openapi: the application's source doesn't compile, so its handlers can't be read:\n" +
+			filepath.Join(dir, "bad.go") + `:3:23: cannot use "x" (untyped string constant) as int value in return statement`
+		if err.Error() != want {
+			t.Errorf("the error is\n%s\nwant\n%s", err, want)
+		}
+	})
 }
 
 // A handler whose package has no source to read, such as one that a test
