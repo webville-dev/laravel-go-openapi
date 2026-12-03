@@ -14,6 +14,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -55,6 +56,17 @@ type Config struct {
 	// summary, so that --strict fails until every handler has a doc comment
 	// or a //openapi:summary.
 	RequireSummaries bool
+
+	// Tags come first in the document, in this order, and the rest follow
+	// by name. A description replaces the one from the packages' doc
+	// comments.
+	Tags []Tag
+}
+
+// A Tag names a group of operations and describes it.
+type Tag struct {
+	Name        string
+	Description string
 }
 
 // A Warning is something the generator couldn't read from the source, so
@@ -143,7 +155,11 @@ type generator struct {
 	reading *reading
 
 	security *spec.Map[*spec.SecurityScheme]
-	tags     map[string]string
+	// tags are the descriptions of the operations' groups, from the first
+	// package whose doc comment describes each. describedBy lists all of
+	// those packages, so that a group two packages describe is a warning.
+	tags        map[string]string
+	describedBy map[string][]string
 
 	// route is the operation being built, which warnings name.
 	route    string
@@ -182,6 +198,7 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		packageDirectives: map[*packages.Package]map[token.Pos][]*directive{},
 		security:          spec.NewMap[*spec.SecurityScheme](),
 		tags:              map[string]string{},
+		describedBy:       map[string][]string{},
 		warned:            map[Warning]bool{},
 	}
 	if err := g.load(routes); err != nil {
@@ -237,15 +254,8 @@ func Generate(cfg Config, routes []web.Route) (*Result, error) {
 		}
 	}
 
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for name := range g.tags {
-			if !yield(name) {
-				return
-			}
-		}
-	}) {
-		doc.Tags = append(doc.Tags, spec.Tag{Name: name, Description: g.tags[name]})
-	}
+	g.route = ""
+	doc.Tags = g.tagList()
 
 	g.schemas.Sort()
 	g.security.Sort()
@@ -664,6 +674,9 @@ func (b *builder) tag(pkg *packages.Package, route web.Route, list []*directive)
 	for _, one := range chosen {
 		// The package's doc comment describes the package's own group.
 		if one == name {
+			if description != "" && !slices.Contains(b.g.describedBy[one], pkg.PkgPath) {
+				b.g.describedBy[one] = append(b.g.describedBy[one], pkg.PkgPath)
+			}
 			b.g.tags[one] = cmp.Or(b.g.tags[one], description)
 		} else if _, ok := b.g.tags[one]; !ok {
 			b.g.tags[one] = ""
@@ -671,4 +684,38 @@ func (b *builder) tag(pkg *packages.Package, route web.Route, list []*directive)
 	}
 
 	return chosen
+}
+
+// tagList orders the operations' groups: those Config.Tags names first, in
+// its order, then the rest by name.
+func (g *generator) tagList() []spec.Tag {
+	var list []spec.Tag
+	listed := map[string]string{}
+	for _, tag := range g.cfg.Tags {
+		if _, ok := listed[tag.Name]; ok {
+			g.warn(token.NoPos, fmt.Sprintf("Options.Tags lists %q twice: the first is used", tag.Name))
+			continue
+		}
+		listed[tag.Name] = tag.Description
+		description, ok := g.tags[tag.Name]
+		if !ok {
+			g.warn(token.NoPos, fmt.Sprintf("Options.Tags lists %q, which no operation has: it is left out", tag.Name))
+			continue
+		}
+		list = append(list, spec.Tag{Name: tag.Name, Description: cmp.Or(tag.Description, description)})
+	}
+	for _, name := range slices.Sorted(maps.Keys(g.tags)) {
+		if _, ok := listed[name]; !ok {
+			list = append(list, spec.Tag{Name: name, Description: g.tags[name]})
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(g.describedBy)) {
+		if packages := g.describedBy[name]; len(packages) > 1 && listed[name] == "" {
+			g.warn(token.NoPos, fmt.Sprintf("the doc comments of %s all describe the tag %q, and the document has the first: describe it in Options.Tags",
+				strings.Join(packages, ", "), name))
+		}
+	}
+
+	return list
 }

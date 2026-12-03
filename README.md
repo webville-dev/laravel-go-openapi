@@ -110,6 +110,7 @@ func TestTheCommittedDocumentIsUpToDate(t *testing.T) {
 | `ExactLengths` | `false` | | See [Trimmed lengths](#trimmed-lengths) |
 | `SessionCookie` | `laravel_session` | | The cookie named by the session security scheme |
 | `RequireSummaries` | `false` | | Makes each handler without a summary a warning (see [Summaries](#summaries)) |
+| `Tags` | none | | The order and descriptions of the groups (see [Tags](#tags)) |
 
 A variable, when set, overrides its option.
 
@@ -251,6 +252,26 @@ and reported.
 
 Operations are named after the route's name, or else its handler, and
 tagged by the handler's package.
+
+### Tags
+
+Each package's operations form a group, which the package's doc comment
+describes, and the groups are listed by name. `Options.Tags` puts the ones
+it names first, in its order, and its descriptions replace the comments':
+
+```go
+openapi.New(openapi.Options{
+	Tags: []openapi.Tag{
+		{Name: "Auth"},
+		{Name: "Teams", Description: "Teams and their members."},
+	},
+})
+```
+
+A group that several packages share, through `//openapi:tag`, takes the
+first package's comment, and when more than one package describes it the
+generator warns until `Options.Tags` does. A name that no operation has is
+a warning too.
 
 ## Trimmed lengths
 

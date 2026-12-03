@@ -98,6 +98,18 @@ type Options struct {
 	// that --strict fails until every handler has a doc comment or a
 	// //openapi:summary. The generator never writes a summary of its own.
 	RequireSummaries bool
+	// Tags orders the groups of operations in the UI: those named come
+	// first, in this order, and the rest follow by name. A Description
+	// replaces the one from the packages' doc comments, such as for a group
+	// that several packages share.
+	Tags []Tag
+}
+
+// A Tag names a group of operations, as a package or //openapi:tag does,
+// and describes it. The Description may hold Markdown.
+type Tag struct {
+	Name        string
+	Description string
 }
 
 // Package is the installed package. Each application needs a Package of
@@ -225,6 +237,7 @@ func (p *Package) Report(dir string) (*Report, error) {
 		SessionCookie: settings.SessionCookie,
 
 		RequireSummaries: settings.RequireSummaries,
+		Tags:             tags(settings.Tags),
 	}, p.Routes())
 	if err != nil {
 		return nil, err
@@ -240,4 +253,13 @@ func (p *Package) Report(dir string) (*Report, error) {
 	report.Document, err = spec.Marshal(result.Document)
 
 	return report, err
+}
+
+func tags(list []Tag) []generator.Tag {
+	out := make([]generator.Tag, len(list))
+	for i, tag := range list {
+		out[i] = generator.Tag(tag)
+	}
+
+	return out
 }
