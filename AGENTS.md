@@ -25,6 +25,7 @@
 - Bug fix → write the test first, run it and see it fail, then fix and see it pass.
 - Fixture test → call `Fixture(t, name)` first, before any deferred `recover`.
 - Stack-overflow regression → add a case to the child-process pattern in `cycles_test.go`.
+- First goroutine or `t.Parallel` → add `-race` back to the Makefile's test targets.
 - Output changed on purpose → `make golden`, then explain every changed line; a changed document gets a CHANGELOG entry. Example's document → `make generate`.
 - Touched `regex.go` or the union parser → `make fuzz`.
 - Settle "does this crash" and "is this fixed" by running a reproduction, not by reading.

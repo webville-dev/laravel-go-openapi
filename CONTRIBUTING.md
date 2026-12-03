@@ -351,6 +351,9 @@ four golden files pin the whole document and every warning.
   toolchain line; change them together.
 - **Lint and vulnerability tools are pinned in `tools/go.mod`** and run with
   `go tool -modfile`. The README says how to upgrade them.
+- **Tests run without `-race`.** Nothing in the package or its tests runs
+  concurrently, and the race detector triples the test time. The first
+  goroutine or `t.Parallel` brings it back.
 - **A lint finding is fixed if it is real and settled by rephrasing if it is
   not.** Add an exclusion only when neither works. Review each hunk `go fix`
   proposes.
