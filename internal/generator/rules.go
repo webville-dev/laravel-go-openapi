@@ -363,9 +363,12 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 		}
 		rules.text = append(rules.text, textRule{name: g.ruleName(info, expr), pattern: pattern})
 	}
-	// counts returns a rule's arguments when all are constant whole
-	// numbers of at least zero.
-	counts := func(call *ast.CallExpr) ([]int64, bool) {
+	// counts returns a rule's arguments when there are want of them and
+	// all are constant whole numbers of at least zero.
+	counts := func(call *ast.CallExpr, want int) ([]int64, bool) {
+		if len(call.Args) != want {
+			return nil, false
+		}
 		var out []int64
 		for _, arg := range call.Args {
 			n, ok := constInt(info, arg)
@@ -525,25 +528,25 @@ func (g *generator) readRule(info *types.Info, expr ast.Expr, rules *fieldRules,
 			}
 			rules.patterns = append(rules.patterns, pattern)
 		case rulePkg + ".Digits":
-			if n, ok := counts(e); ok {
+			if n, ok := counts(e, 1); ok {
 				matching(fmt.Sprintf(`^[0-9]{%d}$`, n[0]))
 			} else {
 				extra()
 			}
 		case rulePkg + ".DigitsBetween":
-			if n, ok := counts(e); ok && n[0] <= n[1] {
+			if n, ok := counts(e, 2); ok && n[0] <= n[1] {
 				matching(fmt.Sprintf(`^[0-9]{%d,%d}$`, max(n[0], 1), n[1]))
 			} else {
 				extra()
 			}
 		case rulePkg + ".MinDigits":
-			if n, ok := counts(e); ok {
+			if n, ok := counts(e, 1); ok {
 				matching(fmt.Sprintf(`^[0-9]{%d,}$`, max(n[0], 1)))
 			} else {
 				extra()
 			}
 		case rulePkg + ".MaxDigits":
-			if n, ok := counts(e); ok && n[0] >= 1 {
+			if n, ok := counts(e, 1); ok && n[0] >= 1 {
 				matching(fmt.Sprintf(`^[0-9]{1,%d}$`, n[0]))
 			} else {
 				extra()
@@ -728,9 +731,17 @@ func (g *generator) ruleArgs(info *types.Info, call *ast.CallExpr) []string {
 	return args
 }
 
-// jsonName returns the JSON name of the field v that &form.Field names.
+// jsonName returns the JSON name of the field v that &form.Field names,
+// or the field's own name when expr isn't of that shape.
 func (g *generator) jsonName(info *types.Info, expr ast.Expr, v *types.Var) string {
-	sel := ast.Unparen(ast.Unparen(expr).(*ast.UnaryExpr).X).(*ast.SelectorExpr)
+	unary, ok := ast.Unparen(expr).(*ast.UnaryExpr)
+	if !ok {
+		return v.Name()
+	}
+	sel, ok := ast.Unparen(unary.X).(*ast.SelectorExpr)
+	if !ok || info.TypeOf(sel.X) == nil {
+		return v.Name()
+	}
 	owner, _ := strip(info.TypeOf(sel.X))
 	if st, ok := owner.Underlying().(*types.Struct); ok {
 		for _, field := range g.fields(st, request) {

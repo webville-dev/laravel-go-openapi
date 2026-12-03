@@ -25,8 +25,8 @@ func (g *generator) indexVars(pkg *packages.Package, file *ast.File) {
 			continue
 		}
 		for _, one := range gen.Specs {
-			value := one.(*ast.ValueSpec)
-			if len(value.Names) != len(value.Values) {
+			value, ok := one.(*ast.ValueSpec)
+			if !ok || len(value.Names) != len(value.Values) {
 				continue
 			}
 			for i, name := range value.Names {
@@ -108,9 +108,7 @@ func (g *generator) constList(info *types.Info, expr ast.Expr, locals map[types.
 
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.CompositeLit:
-		switch info.TypeOf(e).Underlying().(type) {
-		case *types.Slice, *types.Array:
-		default:
+		if !isList(info.TypeOf(e)) {
 			return nil, false
 		}
 		values = []any{}
@@ -171,6 +169,20 @@ func (g *generator) constList(info *types.Info, expr ast.Expr, locals map[types.
 	}
 
 	return nil, false
+}
+
+// isList reports whether t is a slice or an array. A nil t, the type of an
+// expression that info has no record of, is neither.
+func isList(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		return true
+	}
+
+	return false
 }
 
 // onceAssigned returns the local variables of a function that are given a

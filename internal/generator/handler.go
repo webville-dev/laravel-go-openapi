@@ -276,7 +276,7 @@ func (f *frame) collect() {
 		if funcKey(fn) == webPkg+".Response.WithHeader" && len(call.Args) == 2 {
 			name, _ := constString(f.info(), call.Args[0])
 			value, ok := constString(f.info(), call.Args[1])
-			if base := f.responseSource(call.Fun.(*ast.SelectorExpr).X); ok && base != nil && strings.EqualFold(name, "Content-Type") {
+			if base := f.responseSource(receiver(call)); ok && base != nil && strings.EqualFold(name, "Content-Type") {
 				value, _, _ = strings.Cut(value, ";")
 				if _, set := f.media[base]; !set {
 					f.media[base] = strings.TrimSpace(value)
@@ -290,7 +290,7 @@ func (f *frame) collect() {
 		if !ok {
 			return true
 		}
-		if base := f.responseSource(call.Fun.(*ast.SelectorExpr).X); base != nil {
+		if base := f.responseSource(receiver(call)); base != nil {
 			// The outermost WithStatus is read first, and is the one that
 			// the response keeps.
 			if _, set := f.statuses[base]; !set {
@@ -302,9 +302,21 @@ func (f *frame) collect() {
 	})
 }
 
+// receiver returns the expression that a method call is made on, or nil
+// for a call that selects no method, as a method expression's doesn't.
+// The method may be selected inside parentheses: (res.WithStatus)(201).
+func receiver(call *ast.CallExpr) ast.Expr {
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+
+	return sel.X
+}
+
 // responseSource returns the call that builds the response that expr
 // holds, through the methods chained onto it and a variable it was
-// assigned to.
+// assigned to. It returns nil when expr is nil or the call can't be found.
 func (f *frame) responseSource(expr ast.Expr) *ast.CallExpr {
 	for range 16 {
 		switch e := ast.Unparen(expr).(type) {
@@ -319,7 +331,7 @@ func (f *frame) responseSource(expr ast.Expr) *ast.CallExpr {
 			if fn == nil || !strings.HasPrefix(funcKey(fn), webPkg+".Response.") {
 				return e
 			}
-			expr = e.Fun.(*ast.SelectorExpr).X
+			expr = receiver(e)
 		default:
 			return nil
 		}

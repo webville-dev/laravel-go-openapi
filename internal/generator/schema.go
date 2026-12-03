@@ -171,7 +171,7 @@ func wellKnown(named *types.Named) (*spec.Schema, bool) {
 // sometimes returns the type that a validation.Sometimes holds.
 func sometimes(t types.Type) (types.Type, bool) {
 	named, ok := types.Unalias(t).(*types.Named)
-	if !ok || named.TypeArgs() == nil || !isNamed(named, validationPkg, "Sometimes") {
+	if !ok || named.TypeArgs().Len() == 0 || !isNamed(named, validationPkg, "Sometimes") {
 		return nil, false
 	}
 
@@ -298,7 +298,7 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 		if held, ok := sometimes(t); ok {
 			return g.schema(held, m, at)
 		}
-		if isNamed(t, "go.laravel.com/db", "JSON") && t.TypeArgs() != nil {
+		if isNamed(t, "go.laravel.com/db", "JSON") && t.TypeArgs().Len() > 0 {
 			// A JSON column encodes as the value it wraps.
 			return g.schema(t.TypeArgs().At(0), m, at)
 		}
@@ -916,7 +916,7 @@ func (g *generator) property(f field, m mode, rules map[*types.Var]*fieldRules) 
 // MarshalJSON writes rather than its fields.
 func (g *generator) paginator(t types.Type, m mode, at token.Pos) *spec.Schema {
 	named, ok := types.Unalias(t).(*types.Named)
-	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != paginationPkg || named.TypeArgs() == nil {
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != paginationPkg || named.TypeArgs().Len() == 0 {
 		return nil
 	}
 	kind := named.Obj().Name()
@@ -1103,7 +1103,11 @@ func (g *generator) valueSchema(f *frame, expr ast.Expr) *spec.Schema {
 // map[string]string{"message": "Sent."}. A value of a map of any is read
 // from the expression, and of any other map from the map's type.
 func (g *generator) literal(f *frame, lit *ast.CompositeLit) *spec.Schema {
-	m, ok := f.typeOf(lit).Underlying().(*types.Map)
+	t := f.typeOf(lit)
+	if t == nil {
+		return nil
+	}
+	m, ok := t.Underlying().(*types.Map)
 	if !ok || len(lit.Elts) == 0 {
 		return nil
 	}
