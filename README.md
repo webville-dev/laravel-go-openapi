@@ -10,7 +10,9 @@ The package adds:
 
 - the `openapi:generate` command, which writes `docs/openapi.json`;
 - `GET /docs/api`, which shows the document in Scalar or Swagger UI;
-- `GET /docs/openapi.json`, which serves the document, embedded in the binary.
+- `GET /docs/openapi.json`, which serves the document, embedded in the binary;
+- `GET /docs/api/assets/{file}`, which serves the page's script, and the UI
+  itself when the application [holds it](#offline-pages).
 
 ## Install
 
@@ -105,10 +107,11 @@ func TestTheCommittedDocumentIsUpToDate(t *testing.T) {
 | `Output` | `docs/openapi.json` | Where the command writes |
 | `Spec` | none | The `embed.FS` holding the document. Without it, the route reads `Output` from disk |
 | `UI` | `openapi.Scalar` | The page at `Path`: `openapi.Scalar` or `openapi.SwaggerUI` |
-| `Path` | `/docs/api` | Where the UI is served |
+| `UIAssets` | none | The UI's files, for the application to serve itself. See [Offline pages](#offline-pages) |
+| `Path` | `/docs/api` | Where the UI is served. Its files are at `Path` + `/assets` |
 | `SpecPath` | `/docs/openapi.json` | Where the document is served |
-| `Middleware` | none | Runs before both routes, such as to admit only staff |
-| `Disabled` | `false` | Leaves both routes out and keeps the command. `OPENAPI_DOCS=false` does the same, such as in production |
+| `Middleware` | none | Runs before the three routes, such as to admit only staff |
+| `Disabled` | `false` | Leaves the three routes out and keeps the command. `OPENAPI_DOCS=false` does the same, such as in production |
 | `Include` | the API group's routes | Reports whether a route is documented |
 | `ExactLengths` | `false` | See [Trimmed lengths](#trimmed-lengths) |
 | `SessionCookie` | `laravel_session` | The cookie named by the session security scheme |
@@ -126,6 +129,91 @@ jsDelivr at an exact version, `@scalar/api-reference@1.86.1` and
 `swagger-ui-dist@5.36.0`, set in `docs.go`; nothing follows `latest`. Any
 other value stops the application starting, with an error that names the
 two choices.
+
+Swagger UI's validator is off, so the document's URL isn't sent to
+`validator.swagger.io`. Requests sent from either UI's "try it" go straight
+from the browser to the API.
+
+### Offline pages
+
+The page needs the browser to reach jsDelivr unless the application serves
+the UI itself. Two packages of this module hold the UIs; give `UIAssets`
+the one for the UI you chose:
+
+```go
+import "github.com/webville-dev/laravel-go-openapi/scalarui"
+
+openapi.New(openapi.Options{UIAssets: scalarui.Files})
+```
+
+```go
+import "github.com/webville-dev/laravel-go-openapi/swaggerui"
+
+openapi.New(openapi.Options{UI: openapi.SwaggerUI, UIAssets: swaggerui.Files})
+```
+
+The page then loads every file from `Path` + `/assets`, such as
+`/docs/api/assets/standalone.js`, behind `Middleware`, and the browser
+makes no request to any other host. The files are the same versions the
+CDN pages load.
+
+| | In the binary, gzipped | Licence |
+| --- | --- | --- |
+| `scalarui` | about 1.4 MB | MIT |
+| `swaggerui` | about 0.5 MB | Apache-2.0 |
+
+The binary grows only when the application imports one of the two
+packages. Both are part of this module, so `go get` downloads about 2 MB
+more for every application, whether it uses them or not. Each UI's licence
+and notices are embedded beside it and served from the same path, such as
+`/docs/api/assets/LICENSE`.
+
+The files are stored gzipped and sent that way to a browser that accepts
+gzip, and unzipped to one that doesn't. Each URL on the page carries the
+file's hash, and is cached for a year; a new version of the package has
+new URLs.
+
+`UIAssets` is any `fs.FS`, so an application can serve a build of its own:
+Scalar's page loads `standalone.js`, and Swagger UI's
+`swagger-ui-bundle.js` and `swagger-ui.css`, from the root of the file
+system, each stored under that name or gzipped as that name with `.gz`.
+The route serves every regular file in the root and nothing below it. A
+`UIAssets` without a file the chosen UI loads, such as `scalarui.Files`
+with `openapi.SwaggerUI`, stops the application starting, with an error
+that names the file.
+
+On `localhost` and other development hosts, such as a `.test` domain,
+Scalar shows a toolbar for developers (Share, Generate SDK, Ask AI). Its
+buttons call Scalar's services when they are pressed; nothing is sent
+until then, and the toolbar isn't shown on a public host.
+
+### Content-Security-Policy
+
+The pages have no inline script or style: the UI is started by a small
+script served from `Path` + `/assets/init.js`. When the request's context
+has a nonce, as Laravel's `vite.WithCSPNonce` sets it, every `<script>` and
+`<link>` on the page carries it, so a middleware in `Middleware` can send
+a policy for the page:
+
+```go
+csp := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+	nonce := rand.Text()
+	res := next(r.WithContext(vite.WithCSPNonce(r.Context(), nonce)))
+
+	return res.WithHeader("Content-Security-Policy",
+		"default-src 'none'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self'; "+
+			"connect-src 'self'; img-src 'self' data:")
+})
+```
+
+That policy is enough for Swagger UI with `UIAssets` set. Scalar needs
+`style-src 'self' 'unsafe-inline'` instead, without a nonce in `style-src`:
+it reads the nonce for its main stylesheet from a `<meta>` tag that the
+page has, and then adds other styles that carry none. Its scripts need no
+`'unsafe-inline'` or `'unsafe-eval'`. Without `UIAssets`, add
+`https://cdn.jsdelivr.net` to `script-src` and `style-src`. `connect-src`
+lists where the document is and where "try it" may send requests: add the
+API's origin when it isn't the page's.
 
 ## What is read from the code
 
@@ -570,7 +658,6 @@ branch.
   `Include` can widen that.
 - **More than one application per `Package` value.** Call `openapi.New`
   once per application, as `bootstrap.Options()` does.
-- **Offline documentation pages.** The UIs load from a CDN.
 
 ## How it works
 
@@ -604,6 +691,8 @@ make golden       # rewrite the golden files
 make audit        # every check CI runs on a push; run it before pushing
 make tidy         # tidy every module and format the Go files
 make generate     # write the example's document
+make ui/update    # download the docs UIs at the versions in the Makefile
+make ui/check     # check the UIs' committed files are what ui/update writes
 make fuzz         # search for new fuzz inputs, FUZZTIME=1m per target
 ```
 

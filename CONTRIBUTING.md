@@ -240,13 +240,17 @@ tables. Where a user will meet a limit, the README states it.
 .                     package openapi: Options, Register, the command, the docs routes
 internal/generator    reads the application and builds the document
 internal/spec         the OpenAPI objects, with ordered maps
+swaggerui/            Swagger UI's files, embedded, for Options.UIAssets
+scalarui/             Scalar's files, embedded, for Options.UIAssets
 example/              a Laravel application that uses the package (module app)
-tools/                the pinned lint and vulnerability tools (module tools)
+tools/                the pinned lint and vulnerability tools, and uiupdate (module tools)
 ```
 
-- **One public package.** The import path ends in `laravel-go-openapi` and
-  the package is named `openapi`. There is no `pkg/`, `cmd/`, `test/` or
-  `docs/` directory.
+- **One package with an API.** The import path ends in
+  `laravel-go-openapi` and the package is named `openapi`. `swaggerui` and
+  `scalarui` export only `Files` and `Version`, and import nothing but
+  `embed` and `io/fs`. There is no `pkg/`, `cmd/`, `test/` or `docs/`
+  directory.
 - **`internal/generator` is one package on purpose.** Its files share one
   `generator` value: type information, diagnostics and components from one
   analysis. Splitting it would mean exporting that state and inviting import
@@ -272,7 +276,8 @@ tools/                the pinned lint and vulnerability tools (module tools)
 Go builds the module zip from every tracked file outside nested modules, and
 a published version is permanent. `.gitattributes export-ignore` has no
 effect on it. So the root module holds only what a user of the package needs:
-source, tests, golden files, README, CHANGELOG, licence. Research notes,
+source, tests, golden files, README, CHANGELOG, licence, and the two docs
+UIs with their licences. Research notes,
 scratch files, databases, `.env` files and personal agent configuration stay
 out of the repository.
 
@@ -367,8 +372,63 @@ four golden files pin the whole document and every warning.
 - **A lint finding is fixed if it is real and settled by rephrasing if it is
   not.** Add an exclusion only when neither works. Review each hunk `go fix`
   proposes.
-- **The docs UIs load from a CDN at exact versions** set in `docs.go`. Raise
-  them deliberately, never to `latest`.
+- **The docs UIs are at exact versions**, the same on the CDN pages and in
+  the `swaggerui` and `scalarui` packages. Raise them deliberately, never
+  to `latest`, as [The docs UIs](#the-docs-uis) says.
+
+## The docs UIs
+
+The pages load Swagger UI or Scalar from jsDelivr, or from the application
+when `Options.UIAssets` holds the files. The `swaggerui` and `scalarui`
+packages hold them for that.
+
+- **They are subpackages of the root module, not modules of their own.** An
+  application opts in by importing one, and only then does its binary grow.
+  The cost is that every `go get` of the module downloads both UIs, about
+  2 MB, used or not. That was accepted for one module, one tag and one
+  release: separate modules would each need their own tags, and a version
+  of the UI that could drift from the version the CDN page loads.
+- **Each holds only what its page loads**, gzipped, and the licence files
+  its licence asks to be passed on: Swagger UI's `LICENSE`, `NOTICE` and
+  the notices of its bundle; Scalar's `LICENSE` and `THIRD_PARTY_NOTICES`.
+  No source maps, and no other builds of the UI.
+- **`make ui/update` writes all of it, and nothing is edited by hand**: the
+  `.gz` files, the licence files, each package's `version.go`, and the
+  version constants in `docs.go` that the CDN pages use. The two versions
+  are variables at the top of the `Makefile`, so one edit there moves the
+  CDN page and the embedded files together, and a test fails if they
+  differ.
+- **The download is checked.** `tools/uiupdate` takes the tarball from the
+  npm registry, compares its sha512 with the registry's, and extracts only
+  the files it lists. Scalar's tarball has no `LICENSE`, so that one comes
+  from `scalar/scalar` on GitHub, at the release whose notes list the
+  version, and has to read as the MIT licence.
+- **The same input gives the same bytes.** The gzip header carries no name
+  and no time. The compressed bytes can still change with Go's `compress`
+  packages, so run `make ui/update` again when the toolchain line is
+  raised and `make ui/check` fails.
+
+To raise a version:
+
+1. Read the UI's release notes, for a changed configuration or a new
+   request to another host.
+2. Change `SWAGGER_UI_VERSION` or `SCALAR_VERSION` in the `Makefile` and
+   run `make ui/update`.
+3. Review the diff: the version in three places, and the files' sizes.
+   Change the versions the README names.
+4. Run `make audit` and `make ui/check`. The weekly CI job runs
+   `make ui/check` too; it is not in the push job because it needs the
+   network.
+5. Open both pages in a browser with `UIAssets` set and the network off,
+   under the policy in the README's
+   [Content-Security-Policy](README.md#content-security-policy) section:
+   they render, "try it" works, and nothing asks for another host. Say in
+   the README and the CHANGELOG what changed.
+
+The pages hold no inline script or style. `init.js` starts the UI and reads
+what it needs from its own `data-` attributes, so `html/template` escapes
+every value as an attribute and a strict policy allows the page. A new
+setting for a UI is a new attribute, not a script written into the page.
 
 ## Compatibility and releases
 

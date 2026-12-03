@@ -38,11 +38,16 @@
 //
 // # Serve
 //
-// The package adds two routes: GET /docs/api, which shows the document in
-// Scalar or Swagger UI, as [Options.UI] chooses with a [UI], and GET
-// /docs/openapi.json, which serves the document itself. Neither reads the
+// The package adds three routes: GET /docs/api, which shows the document
+// in Scalar or Swagger UI, as [Options.UI] chooses with a [UI], GET
+// /docs/openapi.json, which serves the document itself, and GET
+// /docs/api/assets/{file}, which serves the page's script. None reads the
 // source: they serve the file the command wrote. [Options.Middleware]
-// guards the two routes and [Options.Disabled] leaves them out.
+// guards the routes and [Options.Disabled] leaves them out.
+//
+// The page loads the UI from jsDelivr unless [Options.UIAssets] holds it,
+// as the swaggerui and scalarui packages of this module do: then the
+// application serves the UI itself, and the browser reaches nothing else.
 //
 // The UI groups the operations by the package that handles them.
 // [Options.Tags] orders and describes the groups, each with a [Tag].
@@ -75,7 +80,16 @@ import (
 // Either page is a few lines of HTML that load the UI's script from
 // jsDelivr at an exact version, so the browser needs to reach the CDN, and
 // a release of the UI can't change the page until the package's version of
-// it is raised.
+// it is raised. [Options.UIAssets] has the application serve the script
+// instead.
+//
+// The page has no inline script or style, and puts the request's nonce on
+// its tags when the context has one, as Laravel's vite.WithCSPNonce sets
+// it, so it
+// works under a Content-Security-Policy without 'unsafe-inline' for
+// scripts. Scalar adds styles of its own that need 'unsafe-inline' in
+// style-src; Swagger UI needs nothing. Swagger UI's validator is off, so
+// the document's URL isn't sent to validator.swagger.io.
 type UI string
 
 const (
@@ -138,6 +152,24 @@ type Options struct {
 	// Any other value is an error from [Package.Register], which stops the
 	// application starting.
 	UI UI
+	// UIAssets holds the UI's files, for the application to serve them
+	// itself, so that the page works offline and the browser reaches
+	// nothing but the application. Nil, the default, has the page load the
+	// UI from jsDelivr. Set it to the Files of this module's package for
+	// the UI chosen:
+	//
+	//	openapi.Options{UIAssets: scalarui.Files}
+	//	openapi.Options{UI: openapi.SwaggerUI, UIAssets: swaggerui.Files}
+	//
+	// The files are served at Path's assets, such as
+	// /docs/api/assets/standalone.js, behind Middleware. Scalar's page loads
+	// standalone.js, and Swagger UI's swagger-ui-bundle.js and
+	// swagger-ui.css, each from the root of UIAssets, stored either under
+	// that name or gzipped with .gz added. Every other regular file in the
+	// root is served too, such as the UI's licence, and nothing below it.
+	// A UIAssets without a file the chosen UI loads, such as scalarui.Files
+	// with [SwaggerUI], is an error from [Package.Register].
+	UIAssets fs.FS
 	// Path is where the UI is served. It defaults to /docs/api. A leading
 	// slash is added and trailing ones are removed, so "reference" is
 	// /reference.
@@ -147,12 +179,12 @@ type Options struct {
 	// The two must differ: the same path for both is an error from
 	// [Package.Register].
 	SpecPath string
-	// Middleware runs before the two routes, in order, such as to let only
-	// signed-in staff read the documentation. The routes are outside the
+	// Middleware runs before the routes, the UI's files included, in order,
+	// such as to let only signed-in staff read the documentation. The routes are outside the
 	// web and API groups, so without any they run no middleware at all:
 	// no session, and no authentication.
 	Middleware []web.Middleware
-	// Disabled leaves the two routes out and keeps the command. The
+	// Disabled leaves the routes out and keeps the command. The
 	// OPENAPI_DOCS variable of the application's environment, when set,
 	// decides instead: false leaves the routes out, such as in production,
 	// and true adds them whatever Disabled says.
@@ -160,7 +192,7 @@ type Options struct {
 
 	// Include reports whether a route is documented. Nil documents the
 	// routes of the API group that the application's own functions handle,
-	// which leaves out the web group's routes, Laravel's own, the two of
+	// which leaves out the web group's routes, Laravel's own, the ones of
 	// this package, and a route with a wildcard such as {path...}, which
 	// OpenAPI's paths can't say.
 	Include func(route web.Route) bool
@@ -217,6 +249,9 @@ type Package struct {
 	options Options
 	// settings are the options with the environment applied.
 	settings atomic.Pointer[Options]
+	// page is what the UI's page is executed with, but for the request's
+	// nonce.
+	page atomic.Pointer[page]
 	// router shares the application's route table, which the command reads
 	// once every route is registered.
 	router atomic.Pointer[routing.Router]
@@ -226,8 +261,9 @@ type Package struct {
 // Options, or none for the zero Options; any after the first are ignored.
 //
 // New checks nothing. The Options are checked when the application is
-// built, where [Package.Register] reports an unknown [Options.UI] or an
-// [Options.Path] equal to [Options.SpecPath].
+// built, where [Package.Register] reports an unknown [Options.UI], an
+// [Options.Path] equal to [Options.SpecPath], or an [Options.UIAssets]
+// without the UI's files.
 func New(options ...Options) *Package {
 	p := &Package{}
 	if len(options) > 0 {
@@ -254,14 +290,15 @@ func (o Options) withDefaults() Options {
 }
 
 // Register adds the openapi:generate command and, unless they are disabled,
-// the two routes, named openapi.ui and openapi.spec. Laravel calls it while
-// it builds the application; an application doesn't.
+// the three routes, named openapi.ui, openapi.spec, and openapi.assets.
+// Laravel calls it while it builds the application; an application doesn't.
 //
 // It applies the defaults to the Options, as withDefaults does, and reads
 // OPENAPI_DOCS from the application's environment. It returns an error, which stops the
 // application starting, when [Options.UI] is neither [Scalar] nor
-// [SwaggerUI], or when [Options.Path] and [Options.SpecPath] are the same
-// path.
+// [SwaggerUI], when [Options.Path] and [Options.SpecPath] are the same
+// path, or when [Options.UIAssets] is set and lacks a file that the UI's
+// page loads.
 func (p *Package) Register(app *laravel.Registrar) error {
 	settings := p.options.withDefaults()
 	settings.Disabled = !app.Env().Bool("OPENAPI_DOCS", !settings.Disabled)
@@ -272,7 +309,18 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	if settings.Path == settings.SpecPath {
 		return fmt.Errorf("the UI and the document are both served at %s: give Options.Path and Options.SpecPath different paths", settings.Path)
 	}
+	script, style, init, err := settings.links()
+	if err != nil {
+		return err
+	}
 	p.settings.Store(&settings)
+	p.page.Store(&page{
+		Title:    settings.Title + " documentation",
+		Document: settings.SpecPath,
+		Script:   script,
+		Style:    style,
+		Init:     init,
+	})
 
 	// A bare route's router shares the table that every route is added to,
 	// the application's own included, so the command can list them all.
@@ -284,6 +332,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		docs := route.Middleware(settings.Middleware...)
 		docs.Get(settings.Path, p.showUI).Name("openapi.ui")
 		docs.Get(settings.SpecPath, p.showSpec).Name("openapi.spec")
+		docs.Get(settings.assetsPath()+"/{file}", p.showAsset).Name("openapi.assets")
 	})
 	app.Commands(&generate{pkg: p})
 
@@ -297,7 +346,7 @@ func cleanPath(path string) string {
 }
 
 // Routes returns every route of the application, as [laravel.App.Routes]
-// does: the two of this package among them, and not only the ones that
+// does: the ones of this package among them, and not only the ones that
 // [Options.Include] documents. It returns nil before the application is
 // built.
 func (p *Package) Routes() []web.Route {

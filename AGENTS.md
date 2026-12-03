@@ -31,6 +31,11 @@
 - Test reads a checked-out file or an OS error → it must pass on Windows too: no `\n`-anchored matches, and compare errors with what the system's own call returns.
 - Settle "does this crash" and "is this fixed" by running a reproduction, not by reading.
 
+## Docs UIs
+
+- UI version bump → change the version in the `Makefile`, run `make ui/update`, then `make ui/check`. Never edit `swaggerui/`, `scalarui/`'s files or the version constants in `docs.go` by hand.
+- New setting on a docs page → a `data-` attribute that `init.js` reads. Never an inline `<script>` or `<style>`.
+
 ## Commands
 
 - While iterating → `go test` scoped to the package or test you changed. When done → `make audit`.

@@ -11,10 +11,11 @@ import (
 	"go.laravel.com/web"
 
 	openapi "github.com/webville-dev/laravel-go-openapi"
+	"github.com/webville-dev/laravel-go-openapi/scalarui"
 )
 
 // List the package in the application's packages. The document then
-// describes the API by the title and version given here, and the two routes
+// describes the API by the title and version given here, and the routes
 // serve the file that openapi:generate wrote.
 func ExampleNew() {
 	laravel.Run(laravel.Options{
@@ -32,6 +33,15 @@ func ExampleNew() {
 	})
 }
 
+// Serve the documentation where the browser can't reach a CDN: the
+// application serves Scalar itself, from the scalarui package. For Swagger
+// UI, set UI to openapi.SwaggerUI and UIAssets to swaggerui.Files.
+func ExampleOptions_offline() {
+	openapi.New(openapi.Options{
+		UIAssets: scalarui.Files,
+	})
+}
+
 // Without Options the API is titled "API", at version 1.0.0, and the
 // document is read from docs/openapi.json on disk.
 func ExampleNew_defaults() {
@@ -41,7 +51,7 @@ func ExampleNew_defaults() {
 }
 
 // Serve the documentation with Swagger UI at /reference, to staff alone.
-// The two routes run no middleware but the ones listed, so the first of
+// The routes run no middleware but the ones listed, so the first of
 // them has to say who the reader is.
 func ExampleOptions_serving() {
 	// isStaff is the application's own check of who is asking.

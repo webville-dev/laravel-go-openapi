@@ -64,7 +64,7 @@ func TestTheOptionChoosesTheUI(t *testing.T) {
 			client, _ := app(t, openapi.Options{Title: "Shop", UI: tc.option}, nil)
 
 			page := client.Get("/docs/api").AssertOK()
-			for _, want := range []string{tc.want, `url: "/docs/openapi.json"`, "<title>Shop documentation</title>"} {
+			for _, want := range []string{tc.want, `data-document="/docs/openapi.json"`, "<title>Shop documentation</title>"} {
 				if !strings.Contains(page.Body, want) {
 					t.Errorf("the page doesn't contain %s:\n%s", want, page.Body)
 				}
@@ -91,7 +91,7 @@ func TestThePathsCanBeMoved(t *testing.T) {
 		client, _ := app(t, openapi.Options{Path: "reference", SpecPath: "/reference/spec.json/", UI: openapi.SwaggerUI}, nil)
 
 		page := client.Get("/reference").AssertOK()
-		if !strings.Contains(page.Body, `url: "/reference/spec.json"`) {
+		if !strings.Contains(page.Body, `data-document="/reference/spec.json"`) {
 			t.Errorf("the page doesn't load the moved document:\n%s", page.Body)
 		}
 		client.Get("/reference/spec.json").AssertNotFound().AssertJSONPath("message", "The OpenAPI document hasn't been generated. Run the openapi:generate command.")
@@ -112,6 +112,7 @@ func TestTheRoutesCanBeLeftOut(t *testing.T) {
 		client, _ := app(t, openapi.Options{Disabled: true}, nil)
 		client.Get("/docs/api").AssertNotFound()
 		client.Get("/docs/openapi.json").AssertNotFound()
+		client.Get("/docs/api/assets/init.js").AssertNotFound()
 		client.Command("list").AssertSuccessful().AssertOutputContains("openapi:generate")
 	})
 
@@ -138,6 +139,7 @@ func TestMiddlewareGuardsTheRoutes(t *testing.T) {
 
 	client.Get("/docs/api").AssertForbidden()
 	client.Get("/docs/openapi.json").AssertForbidden()
+	client.Get("/docs/api/assets/init.js").AssertForbidden()
 	client.WithHeader("X-Staff", "1").Get("/docs/api").AssertOK()
 }
 

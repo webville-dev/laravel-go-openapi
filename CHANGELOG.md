@@ -8,6 +8,29 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
+## Unreleased
+
+- `Options.UIAssets` has the application serve the docs UI itself, so the
+  page works offline and the browser reaches no other host. The new
+  `swaggerui` and `scalarui` packages hold the UIs, gzipped, at the
+  versions the CDN pages load: `UIAssets: scalarui.Files`, or
+  `UI: openapi.SwaggerUI, UIAssets: swaggerui.Files`. A binary grows, by
+  about 1.4 MB for Scalar and 0.5 MB for Swagger UI, only when the
+  application imports one; the module's download grows by about 2 MB for
+  everyone. A `UIAssets` without the chosen UI's files stops the
+  application starting.
+- A third route, `GET /docs/api/assets/{file}`, named `openapi.assets`,
+  serves the page's script and the files in `UIAssets`, behind
+  `Options.Middleware`. It is left out with the other two by
+  `Options.Disabled`. An application that listed the package's routes by
+  name has one more.
+- The pages have no inline script, and put the request's nonce
+  (`vite.WithCSPNonce`) on their tags, so they work under a
+  Content-Security-Policy without `'unsafe-inline'` for scripts. The README
+  says what each UI needs.
+- Swagger UI's validator is off: the page no longer sends the document's
+  URL to `validator.swagger.io`.
+
 ## v0.1.0 — 2026-12-03
 
 The first release.
