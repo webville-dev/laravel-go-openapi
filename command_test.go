@@ -1,0 +1,144 @@
+package openapi_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
+
+	openapi "github.com/webville-dev/laravel-go-openapi"
+)
+
+// shop boots an application for the command to document: its root is a
+// module with no source, so there is something to read and no database to
+// reach.
+func shop(t *testing.T) (*laraveltest.Client, string) {
+	t.Helper()
+
+	client, root := app(t, openapi.Options{Title: "Shop"}, nil)
+	write(t, filepath.Join(root, "go.mod"), "module shop\n\ngo 1.27\n")
+
+	return client, root
+}
+
+// shopWithOrders is shop with one route, whose handler is a function of
+// this test. Its source isn't in the application, so the generator can't
+// read it: the route is a warning, and an operation without a summary.
+func shopWithOrders(t *testing.T) (*laraveltest.Client, string) {
+	t.Helper()
+
+	root := t.TempDir()
+	write(t, filepath.Join(root, "go.mod"), "module shop\n\ngo 1.27\n")
+
+	return laraveltest.New(t, laravel.Options{
+		Packages:  []laravel.Package{openapi.New(openapi.Options{Title: "Shop"})},
+		Configure: func(cfg *config.Config, _ *config.Env) { cfg.App.BasePath = root },
+		Routes: laravel.Routes{
+			API: func(route *routing.Router, _ *config.Config) { route.Get("/orders", listOrders) },
+		},
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""})), root
+}
+
+func TestTheCommandWritesTheDocument(t *testing.T) {
+	client, root := shop(t)
+
+	client.Command("openapi:generate").AssertSuccessful().AssertErrorOutputContains("Wrote docs/openapi.json.")
+	written, err := os.ReadFile(filepath.Join(root, "docs/openapi.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(written), `"title": "Shop"`) {
+		t.Errorf("the written document doesn't name the API:\n%s", written)
+	}
+	if printed := client.Command("openapi:generate --stdout").AssertSuccessful().Stdout; printed != string(written) {
+		t.Errorf("the printed document isn't the written one:\n%s", printed)
+	}
+
+	client.Command("openapi:generate --output build/api.json").AssertSuccessful().AssertErrorOutputContains("Wrote build/api.json.")
+	if moved, _ := os.ReadFile(filepath.Join(root, "build/api.json")); string(moved) != string(written) {
+		t.Errorf("the document written to --output isn't the same:\n%s", moved)
+	}
+}
+
+func TestTheCheckPassesWhileTheDocumentIsUpToDate(t *testing.T) {
+	client, root := shop(t)
+	path := filepath.Join(root, "docs/openapi.json")
+
+	client.Command("openapi:generate --check").AssertFailed().
+		AssertErrorOutputContains("docs/openapi.json doesn't exist: run openapi:generate and commit it")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("the check wrote the document")
+	}
+
+	client.Command("openapi:generate").AssertSuccessful()
+	client.Command("openapi:generate --check").AssertSuccessful().AssertErrorOutputContains("docs/openapi.json is up to date.")
+}
+
+// A stale document fails the check, which shows the first line that
+// differs: the line on disk, and the one the source gives now.
+func TestTheCheckNamesTheFirstDifference(t *testing.T) {
+	client, root := shop(t)
+	path := filepath.Join(root, "docs/openapi.json")
+
+	client.Command("openapi:generate").AssertSuccessful()
+	current, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := strings.Replace(string(current), `"title": "Shop"`, `"title": "Store"`, 1)
+	write(t, path, stale)
+
+	client.Command("openapi:generate --check").AssertFailed().
+		AssertOutputContains("The first difference is at line 4:").
+		AssertOutputContains(`-     "title": "Store",`).
+		AssertOutputContains(`+     "title": "Shop",`).
+		AssertErrorOutputContains("docs/openapi.json is out of date: run openapi:generate and commit it")
+	if after, _ := os.ReadFile(path); string(after) != stale {
+		t.Error("the check rewrote the document")
+	}
+}
+
+func TestStrictFailsOnAWarning(t *testing.T) {
+	client, root := shopWithOrders(t)
+
+	const warning = "GET /api/orders: the handler github.com/webville-dev/laravel-go-openapi_test.listOrders isn't in a package whose source could be read"
+	client.Command("openapi:generate --stdout").AssertSuccessful().AssertErrorOutputContains(warning).AssertOutputContains(`"/api/orders"`)
+
+	strict := client.Command("openapi:generate --strict").AssertFailed().
+		AssertErrorOutputContains(warning).
+		AssertErrorOutputContains("1 part of the API couldn't be read from the source, and --strict allows none")
+	if strict.Stdout != "" {
+		t.Errorf("the failed command still printed a document:\n%s", strict.Stdout)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/openapi.json")); !os.IsNotExist(err) {
+		t.Error("the failed command still wrote the document")
+	}
+}
+
+// --undocumented is a report on the source: it lists the handlers without
+// a summary, and writes no document.
+func TestUndocumentedReportsWithoutWriting(t *testing.T) {
+	client, root := shopWithOrders(t)
+
+	client.Command("openapi:generate").AssertSuccessful().
+		AssertErrorOutputContains("1 of 1 operations have no summary: --undocumented lists their handlers")
+	if err := os.Remove(filepath.Join(root, "docs/openapi.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	report := client.Command("openapi:generate --undocumented").AssertSuccessful().
+		AssertErrorOutputContains("1 of 1 operations have no summary:\n").
+		AssertErrorOutputContains("listOrders (GET /api/orders)").
+		AssertErrorOutputMissing("Wrote ")
+	if report.Stdout != "" {
+		t.Errorf("the report printed a document:\n%s", report.Stdout)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/openapi.json")); !os.IsNotExist(err) {
+		t.Error("the report wrote the document")
+	}
+}
