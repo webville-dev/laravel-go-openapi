@@ -368,11 +368,7 @@ func (g *generator) checkHandlers() {
 					if len(list) == 0 {
 						continue
 					}
-					fn, _ := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
-					handles, guards := false, false
-					if fn != nil {
-						handles, guards = handlerShape(fn.Signature())
-					}
+					handles, guards := declShape(pkg, decl)
 					for _, d := range list {
 						switch {
 						case handles, guards && d.name == "response":
@@ -392,13 +388,8 @@ func (g *generator) checkHandlers() {
 						if len(responses) == 0 {
 							continue
 						}
-						if obj, ok := pkg.TypesInfo.Defs[s.Name].(*types.TypeName); ok {
-							handle, _, _ := types.LookupFieldOrMethod(obj.Type(), true, pkg.Types, "Handle")
-							if fn, ok := handle.(*types.Func); ok {
-								if _, guards := handlerShape(fn.Signature()); guards {
-									continue
-								}
-							}
+						if guardsRoutes(pkg, s) {
+							continue
 						}
 						for _, d := range responses {
 							g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method", s.Name.Name))
@@ -408,6 +399,34 @@ func (g *generator) checkHandlers() {
 			}
 		}
 	}
+}
+
+// declShape reports whether a declared function has the signature of a
+// handler, or of a middleware.
+func declShape(pkg *packages.Package, decl *ast.FuncDecl) (handler, middleware bool) {
+	fn, ok := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
+	if !ok {
+		return false, false
+	}
+
+	return handlerShape(fn.Signature())
+}
+
+// guardsRoutes reports whether a declared type can be a route's
+// middleware: it has a Handle method with a middleware's signature.
+func guardsRoutes(pkg *packages.Package, s *ast.TypeSpec) bool {
+	obj, ok := pkg.TypesInfo.Defs[s.Name].(*types.TypeName)
+	if !ok {
+		return false
+	}
+	handle, _, _ := types.LookupFieldOrMethod(obj.Type(), true, pkg.Types, "Handle")
+	fn, ok := handle.(*types.Func)
+	if !ok {
+		return false
+	}
+	_, guards := handlerShape(fn.Signature())
+
+	return guards
 }
 
 // handlerShape reports whether a function has the signature of a handler,
@@ -529,26 +548,37 @@ func (g *generator) declaredResponse(d *directive) (declared, bool) {
 // content returns the media type and schema of a declared response's
 // body. media is "" for a response without one.
 func (g *generator) content(r declared) (media string, schema *spec.Schema, ok bool) {
+	t, ok := g.bodyType(r)
 	switch {
+	case !ok:
+		return "", nil, false
+	case t != nil:
+		return "application/json", g.schema(t, response, r.d.pos), true
 	case r.body == "@empty", r.body == "" && r.status < 400:
 		return "", nil, true
 	case r.body == "@error", r.body == "":
 		return "application/json", g.errorSchema(r.status), true
-	case mediaType.MatchString(r.body):
-		if strings.HasPrefix(r.body, "text/") {
-			return r.body, &spec.Schema{Type: "string"}, true
-		}
-
-		return r.body, &spec.Schema{Type: "string", Format: "binary"}, true
+	case strings.HasPrefix(r.body, "text/"):
+		return r.body, &spec.Schema{Type: "string"}, true
 	}
 
+	return r.body, &spec.Schema{Type: "string", Format: "binary"}, true
+}
+
+// bodyType returns the Go type that a declared response's body names. It
+// is nil for a body that names none: no body, @empty, @error, or a media
+// type. ok is false for a type that can't be resolved, which is reported.
+func (g *generator) bodyType(r declared) (t types.Type, ok bool) {
+	if r.body == "" || r.body == "@empty" || r.body == "@error" || mediaType.MatchString(r.body) {
+		return nil, true
+	}
 	t, err := g.resolveType(r.d, r.body)
 	if err != nil {
 		g.diagnose(r.d.pos, fmt.Sprintf("//openapi:response %s", err))
-		return "", nil, false
+		return nil, false
 	}
 
-	return "application/json", g.schema(t, response, r.d.pos), true
+	return t, true
 }
 
 // resolveType returns the Go type that a directive names, as the file the
