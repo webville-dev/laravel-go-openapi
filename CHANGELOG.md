@@ -8,7 +8,7 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
-## Unreleased
+## v0.3.0 — 2026-12-04
 
 - The package needs `go.laravel.com` v0.2.0, which an application gets
   when it upgrades this package. That release changed abilities to
