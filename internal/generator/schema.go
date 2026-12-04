@@ -962,16 +962,32 @@ func (g *generator) heldSchema(t *types.Named, st *types.Struct, rules map[*type
 }
 
 // nameHeld names the bodies that functions hold to the rules they pass,
-// once every route is read: the types of the application have their names
-// by then, and keep them. A body is the type's name and the function's, as
-// SquadRename, whichever routes read it. A function with two such calls
-// into one type has no one body to name for itself, so each is written out
-// where it is read.
+// once every route is read and the types the bodies hold are named too: the
+// types of the application keep their names. A body is the type's name and
+// the function's, as SquadRename, whichever routes read it. A function with
+// two such calls into one type has no one body to name for itself, so each
+// is written out where it is read.
 func (g *generator) nameHeld() {
 	route := g.route
 	defer func() { g.route = route }()
 
-	for _, key := range slices.Sorted(maps.Keys(g.heldForms)) {
+	keys := slices.Sorted(maps.Keys(g.heldForms))
+	for _, key := range keys {
+		group := g.heldForms[key]
+		g.route = group.calls[slices.Min(slices.Collect(maps.Keys(group.calls)))].route
+		g.apart(func() *spec.Schema {
+			for _, f := range g.fields(group.st, request) {
+				inner, _ := strip(f.v.Type())
+				if _, declared := g.intended(g.directives[f.v.Pos()], inner, request, f.v.Name()); !declared {
+					g.schema(inner, request, f.v.Pos())
+				}
+			}
+
+			return nil
+		})
+	}
+
+	for _, key := range keys {
 		group := g.heldForms[key]
 		if len(group.calls) > 1 {
 			for _, at := range slices.Sorted(maps.Keys(group.calls)) {

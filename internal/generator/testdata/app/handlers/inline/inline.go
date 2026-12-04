@@ -214,3 +214,24 @@ func validateSquad(r *web.Request, strict bool) *web.Response {
 
 	return web.NoContent()
 }
+
+// Crew is a squad's deputy.
+type Crew struct {
+	Deputy CrewAppoint `json:"deputy"`
+}
+
+// CrewAppoint has the name that Appoint's body would have, and is read
+// only through it.
+type CrewAppoint struct {
+	Email string `json:"email"`
+}
+
+// Appoint validates a crew by the handler's rules.
+func Appoint(r *web.Request) *web.Response {
+	var crew Crew
+	if err := r.ValidateInto(&crew, rule.Field(&crew.Deputy, rule.Required)); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}

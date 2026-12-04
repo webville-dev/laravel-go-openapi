@@ -168,3 +168,20 @@ func TestABodyHeldToTheHandlersRulesIsNamedForTheHandler(t *testing.T) {
 		"handlers/inline/inline.go:183: POST /api/squads/retitle: the body that Retitle validates is documented as InlineSquadRetitle, as the document has a SquadRetitle of its own: rename the function to choose its name",
 	)
 }
+
+// A type that only a held body holds keeps its name too: it is the
+// application's, and the body's name is the generator's choice.
+func TestATypeReadOnlyThroughAHeldBodyKeepsItsName(t *testing.T) {
+	doc := documentOf(t, generator.Config{},
+		post("/api/crews/appoint", "fixture/handlers/inline.Appoint"),
+	)
+
+	equal(t, "the body", doc.at("paths", "/api/crews/appoint", "post", "requestBody", "content", "application/json", "schema"),
+		map[string]any{"$ref": "#/components/schemas/InlineCrewAppoint"})
+	equal(t, "the field the body holds", doc.schema("InlineCrewAppoint", "properties", "deputy"),
+		map[string]any{"$ref": "#/components/schemas/CrewAppoint"})
+	equal(t, "the type of that name", doc.schema("CrewAppoint", "properties", "email", "type"), "string")
+	doc.wantWarnings(
+		"handlers/inline/inline.go:230: POST /api/crews/appoint: the body that Appoint validates is documented as InlineCrewAppoint, as the document has a CrewAppoint of its own: rename the function to choose its name",
+	)
+}
