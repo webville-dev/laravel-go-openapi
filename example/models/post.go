@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"time"
 
 	"go.laravel.com/auth"
@@ -46,7 +47,7 @@ type Post struct {
 
 // ChangePost lets a post's author change or delete it.
 func ChangePost(post *Post) auth.Ability[User] {
-	return func(user *User) error {
+	return func(_ context.Context, user *User) error {
 		return auth.Allow(user.ID == post.UserID)
 	}
 }

@@ -8,6 +8,14 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
+## Unreleased
+
+- The package needs `go.laravel.com` v0.2.0, which an application gets
+  when it upgrades this package. That release changed abilities to
+  `func(ctx context.Context, user *U) error`, among other things, so the
+  application's own code may need its changes too. The document of an
+  application that already built against v0.2.0 is the same.
+
 ## v0.2.0 — 2026-12-03
 
 - `Options.UIAssets` has the application serve the docs UI itself, so the

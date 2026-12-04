@@ -20,7 +20,7 @@ The package adds:
 go get github.com/webville-dev/laravel-go-openapi
 ```
 
-It needs Go 1.27 and `go.laravel.com` v0.1.
+It needs Go 1.27 and `go.laravel.com` v0.2.
 
 Embed the generated document, in `docs/docs.go`:
 

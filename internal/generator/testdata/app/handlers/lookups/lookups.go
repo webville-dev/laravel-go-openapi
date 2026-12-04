@@ -211,7 +211,7 @@ func Found(r *web.Request) *web.Response {
 
 // seeTicket hides a ticket from those who may not see it.
 func seeTicket(ctx context.Context, ticket *models.Ticket) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		if ticket.Status == models.Closed {
 			return auth.DenyAsNotFound()
 		}
@@ -234,7 +234,7 @@ func Hidden(r *web.Request) *web.Response {
 
 // ownTicket looks the owner up, and lets a missing owner fail the request.
 func ownTicket(ctx context.Context, ticket *models.Ticket) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		owner, err := model.Query[models.User]().WhereEq("id", ticket.ID).First(ctx)
 		if err != nil {
 			return err
