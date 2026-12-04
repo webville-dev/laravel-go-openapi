@@ -422,12 +422,16 @@ func (g *generator) checkDirectives() {
 			g.bodyType(r)
 		}
 	}
-	// union checks the union a type or a field declares. One written
-	// beside //openapi:freeform is never read: having both is the problem
-	// that is reported.
-	union := func(key token.Pos) {
+	// union checks the union that a type or a field, named what,
+	// declares. One written beside //openapi:freeform is never read:
+	// having both is the problem that is reported.
+	union := func(key token.Pos, what string) {
 		list := g.directives[key]
-		if d := first(list, "type"); d != nil && first(list, "freeform") == nil {
+		switch d := first(list, "type"); {
+		case d == nil:
+		case first(list, "freeform") != nil:
+			g.hasBoth(d, what)
+		default:
 			g.union(d)
 		}
 	}
@@ -435,7 +439,7 @@ func (g *generator) checkDirectives() {
 	fields = func(st *ast.StructType) {
 		for _, field := range st.Fields.List {
 			if len(field.Names) == 1 {
-				union(field.Names[0].Pos())
+				union(field.Names[0].Pos(), field.Names[0].Name)
 			}
 			if nested, ok := field.Type.(*ast.StructType); ok {
 				fields(nested)
@@ -462,7 +466,7 @@ func (g *generator) checkDirectives() {
 						if guardsRoutes(pkg, s) {
 							responses(s.Name.Pos())
 						}
-						union(s.Name.Pos())
+						union(s.Name.Pos(), s.Name.Name)
 						if st, ok := s.Type.(*ast.StructType); ok {
 							fields(st)
 						}

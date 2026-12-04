@@ -227,6 +227,13 @@ func (g *generator) isPaginator(named *types.Named) bool {
 	return named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == paginationPkg
 }
 
+// hasBoth reports a field or a type, named what, that has both
+// //openapi:freeform and the //openapi:type typed, of which neither is
+// applied.
+func (g *generator) hasBoth(typed *directive, what string) {
+	g.diagnose(typed.pos, fmt.Sprintf("%s has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied", what))
+}
+
 // intended returns the schema that a field's or type's directives give an
 // open type, in place of the open schema and its warning. ok is false when
 // no directive applies, and the type is documented as usual.
@@ -236,7 +243,7 @@ func (g *generator) intended(list []*directive, t types.Type, m mode, what strin
 
 	switch {
 	case freeform != nil && typed != nil:
-		g.diagnose(typed.pos, fmt.Sprintf("%s has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied", what))
+		g.hasBoth(typed, what)
 		return nil, false
 	case freeform != nil && !open:
 		g.diagnose(freeform.pos, fmt.Sprintf("//openapi:freeform restates what the code shows: %s is %s, whose JSON the generator reads. Remove it", what, typeName(t)))

@@ -249,8 +249,7 @@ func TestDirectivesOnCodeNoRouteReachesAreChecked(t *testing.T) {
 		}
 	}
 	// The directives with nothing wrong are as silent as they are on a
-	// route, and the type that has both //openapi:freeform and
-	// //openapi:type is left to the report that a route gives it.
+	// route.
 	equal(t, "the problems", got, []string{
 		`handlers/misuse/unreached.go:7: //openapi:response names Nope, which isn't a type this file can see`,
 		`handlers/misuse/unreached.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type`,
@@ -266,6 +265,7 @@ func TestDirectivesOnCodeNoRouteReachesAreChecked(t *testing.T) {
 		`handlers/misuse/unreached.go:40: //openapi:type kind: a=Nope | b=Other: it names Nope, which isn't a type this file can see`,
 		`handlers/misuse/unreached.go:42: //openapi:type "a" | Other: it mixes types and values: list the types a value holds, or the values a field takes`,
 		`handlers/misuse/unreached.go:44: //openapi:type Other |: a member is missing between two |`,
+		`handlers/misuse/unreached.go:53: Both has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied`,
 		`handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't a type this file can see`,
 		`handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see`,
 		`middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see`,

@@ -15,11 +15,12 @@ sees it as a stale document after an upgrade.
   for its spelling and place alone: on a hidden handler, a handler that is
   on no route or on one the document leaves out, a middleware that no
   route runs, or a type or field that no body holds. A type it names that
-  the file can't see, a union that can't be read, a status that isn't
-  one, and a body on a status that has none are now warnings there too,
-  worded as they are on a route. An application with such a directive
-  gets warnings it didn't have, and fails `--strict` until the directive
-  is fixed or removed. The document is the same.
+  the file can't see, a union that can't be read, `//openapi:type` beside
+  `//openapi:freeform`, a status that isn't one, and a body on a status
+  that has none are now warnings there too, worded as they are on a
+  route. An application with such a directive gets warnings it didn't
+  have, and fails `--strict` until the directive is fixed or removed. The
+  document is the same.
 
 ## v0.3.0 — 2026-12-04
 

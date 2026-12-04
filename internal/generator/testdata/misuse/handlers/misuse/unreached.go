@@ -47,7 +47,7 @@ type Spare struct {
 	Fine any `json:"fine"`
 	//openapi:type "low" | "high"
 	Level string `json:"level"`
-	// Reported as having both, when a route reaches it.
+	// Reported as having both, and not for the type it names.
 	//
 	//openapi:freeform
 	//openapi:type Nope
