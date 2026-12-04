@@ -8,6 +8,19 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
+## Unreleased
+
+- A `//openapi:type` or `//openapi:response` directive is checked wherever
+  it is written. One on code that no documented route reaches was checked
+  for its spelling and place alone: on a hidden handler, a handler that is
+  on no route or on one the document leaves out, a middleware that no
+  route runs, or a type or field that no body holds. A type it names that
+  the file can't see, a union that can't be read, a status that isn't
+  one, and a body on a status that has none are now warnings there too,
+  worded as they are on a route. An application with such a directive
+  gets warnings it didn't have, and fails `--strict` until the directive
+  is fixed or removed. The document is the same.
+
 ## v0.3.0 — 2026-12-04
 
 - The package needs `go.laravel.com` v0.2.0, which an application gets

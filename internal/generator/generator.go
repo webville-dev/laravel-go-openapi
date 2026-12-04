@@ -310,6 +310,7 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 		return nil, err
 	}
 	g.checkHandlers()
+	g.checkDirectives()
 
 	doc := &spec.Document{
 		OpenAPI: "3.1.0",

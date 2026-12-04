@@ -224,6 +224,7 @@ var misused = []web.Route{
 	post("/api/things", "fixture/handlers/misuse.Store", "fixture/middleware.Gate"),
 	get("/api/things/{thing}", "fixture/handlers/misuse.Show"),
 	get("/api/detached", "fixture/handlers/misuse.Detached"),
+	get("/api/secret", "fixture/handlers/misuse.Secret"),
 }
 
 // Every directive that is misspelled, misplaced, malformed, redundant, or
@@ -232,6 +233,53 @@ func TestMisusedDirectivesAreReported(t *testing.T) {
 	doc := documentIn(t, generator.Fixture(t, "misuse"), generator.Config{}, misused...)
 
 	golden(t, "misuse.golden.txt", strings.Join(doc.warnings, "\n")+"\n")
+}
+
+// A directive is checked where it is written, whether or not a route
+// reaches it: on a handler that no route has or that is hidden, on a
+// middleware that no route runs, and on a type that no body holds. Its
+// problem is worded as it is on a route, and reported once.
+func TestDirectivesOnCodeNoRouteReachesAreChecked(t *testing.T) {
+	doc := documentIn(t, generator.Fixture(t, "misuse"), generator.Config{}, misused...)
+
+	var got []string
+	for _, warning := range doc.warnings {
+		if strings.HasPrefix(warning, "handlers/misuse/unreached.go:") || strings.HasPrefix(warning, "middleware/unused.go:") {
+			got = append(got, warning)
+		}
+	}
+	// The directives with nothing wrong are as silent as they are on a
+	// route, and the type that has both //openapi:freeform and
+	// //openapi:type is left to the report that a route gives it.
+	equal(t, "the problems", got, []string{
+		`handlers/misuse/unreached.go:7: //openapi:response names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type`,
+		`handlers/misuse/unreached.go:9: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"`,
+		`handlers/misuse/unreached.go:10: //openapi:response 204 has a body, and a 204 response never has one: remove Other`,
+		`handlers/misuse/unreached.go:11: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has`,
+		`handlers/misuse/unreached.go:22: //openapi:response names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:23: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type`,
+		`handlers/misuse/unreached.go:24: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"`,
+		`handlers/misuse/unreached.go:25: //openapi:response 204 has a body, and a 204 response never has one: remove Other`,
+		`handlers/misuse/unreached.go:26: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has`,
+		`handlers/misuse/unreached.go:38: //openapi:type Nope: it names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:40: //openapi:type kind: a=Nope | b=Other: it names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:42: //openapi:type "a" | Other: it mixes types and values: list the types a value holds, or the values a field takes`,
+		`handlers/misuse/unreached.go:44: //openapi:type Other |: a member is missing between two |`,
+		`handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see`,
+		`middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see`,
+		`middleware/unused.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type`,
+		`middleware/unused.go:9: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"`,
+		`middleware/unused.go:10: //openapi:response 204 has a body, and a 204 response never has one: remove Gone`,
+		`middleware/unused.go:11: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has`,
+		`middleware/unused.go:22: //openapi:response names Nope, which isn't a type this file can see`,
+	})
+
+	// A type is checked and not documented: one that only such a directive
+	// names is no component.
+	equal(t, "the type an unreached directive names", doc.schema("Quiet"), nil)
+	equal(t, "the hidden route", doc.at("paths", "/api/secret"), nil)
 }
 
 // A fact that the code proves beats a directive.

@@ -55,5 +55,27 @@ handlers/misuse/misuse.go:127: //openapi:deprecated restates the doc comment's D
 handlers/misuse/misuse.go:129: //openapi:response isn't in the doc comment of a handler or a middleware: a blank line may separate it from the declaration
 handlers/misuse/misuse.go:133: //openapi:summary isn't in the doc comment of a handler: a blank line may separate it from the declaration
 handlers/misuse/misuse.go:141: helper can't be a route's handler, so //openapi:summary has no effect: a handler is a func(*web.Request) *web.Response
+handlers/misuse/unreached.go:7: //openapi:response names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
+handlers/misuse/unreached.go:9: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"
+handlers/misuse/unreached.go:10: //openapi:response 204 has a body, and a 204 response never has one: remove Other
+handlers/misuse/unreached.go:11: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has
+handlers/misuse/unreached.go:22: //openapi:response names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:23: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
+handlers/misuse/unreached.go:24: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"
+handlers/misuse/unreached.go:25: //openapi:response 204 has a body, and a 204 response never has one: remove Other
+handlers/misuse/unreached.go:26: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has
+handlers/misuse/unreached.go:38: //openapi:type Nope: it names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:40: //openapi:type kind: a=Nope | b=Other: it names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:42: //openapi:type "a" | Other: it mixes types and values: list the types a value holds, or the values a field takes
+handlers/misuse/unreached.go:44: //openapi:type Other |: a member is missing between two |
+handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see
 middleware/middleware.go:8: Gate is a middleware, which takes //openapi:response alone: //openapi:summary has no effect
 middleware/middleware.go:16: Unused can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method
+middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see
+middleware/unused.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
+middleware/unused.go:9: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"
+middleware/unused.go:10: //openapi:response 204 has a body, and a 204 response never has one: remove Gone
+middleware/unused.go:11: //openapi:response 302 @error: @error is Laravel's error body, which only a status of 400 or more has
+middleware/unused.go:22: //openapi:response names Nope, which isn't a type this file can see

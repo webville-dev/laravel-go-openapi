@@ -401,6 +401,78 @@ func (g *generator) checkHandlers() {
 	}
 }
 
+// checkDirectives reports the //openapi:response and //openapi:type
+// directives that are wrong in themselves, wherever they are written: a
+// status that isn't one, a body the status can't have, a union that can't
+// be read, a type that the file can't see. The routes report the same as
+// they are read, in the same words, which diagnose keeps to one report.
+// So a directive is checked on what no route reaches too: a handler that
+// is hidden or on no documented route, a middleware that none runs, a type
+// that no body holds.
+//
+// It builds no schema, so a type that only such a directive names is no
+// component, and the document is the same with it as without. What a
+// directive says against the code, such as a body the handler doesn't
+// answer with, takes the code's own schemas, and is still reported only
+// where a route reaches it.
+func (g *generator) checkDirectives() {
+	// responses checks the responses a handler or a middleware declares.
+	responses := func(key token.Pos) {
+		for _, r := range g.declaredResponses(g.directives[key]) {
+			g.bodyType(r)
+		}
+	}
+	// union checks the union a type or a field declares. One written
+	// beside //openapi:freeform is never read: having both is the problem
+	// that is reported.
+	union := func(key token.Pos) {
+		list := g.directives[key]
+		if d := first(list, "type"); d != nil && first(list, "freeform") == nil {
+			g.union(d)
+		}
+	}
+	var fields func(st *ast.StructType)
+	fields = func(st *ast.StructType) {
+		for _, field := range st.Fields.List {
+			if len(field.Names) == 1 {
+				union(field.Names[0].Pos())
+			}
+			if nested, ok := field.Type.(*ast.StructType); ok {
+				fields(nested)
+			}
+		}
+	}
+
+	for _, pkg := range g.pkgs {
+		for _, file := range pkg.Syntax {
+			for _, decl := range file.Decls {
+				switch decl := decl.(type) {
+				case *ast.FuncDecl:
+					// On any other function the directive has no effect,
+					// which checkHandlers reports.
+					if handles, guards := declShape(pkg, decl); handles || guards {
+						responses(decl.Name.Pos())
+					}
+				case *ast.GenDecl:
+					for _, one := range decl.Specs {
+						s, ok := one.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						if guardsRoutes(pkg, s) {
+							responses(s.Name.Pos())
+						}
+						union(s.Name.Pos())
+						if st, ok := s.Type.(*ast.StructType); ok {
+							fields(st)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // declShape reports whether a declared function has the signature of a
 // handler, or of a middleware.
 func declShape(pkg *packages.Package, decl *ast.FuncDecl) (handler, middleware bool) {
@@ -568,6 +640,8 @@ func (g *generator) content(r declared) (media string, schema *spec.Schema, ok b
 // bodyType returns the Go type that a declared response's body names. It
 // is nil for a body that names none: no body, @empty, @error, or a media
 // type. ok is false for a type that can't be resolved, which is reported.
+// It builds no schema, so it serves to check a directive that no route
+// reaches.
 func (g *generator) bodyType(r declared) (t types.Type, ok bool) {
 	if r.body == "" || r.body == "@empty" || r.body == "@error" || mediaType.MatchString(r.body) {
 		return nil, true

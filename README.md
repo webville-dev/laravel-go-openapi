@@ -633,6 +633,14 @@ A redundant directive is reported because it will go stale: the code can
 change and the comment won't. Where a directive contradicts the code, the
 code's version is kept.
 
+A directive is checked where it is written. Its spelling and place, the
+types that `//openapi:type` and `//openapi:response` name, and a declared
+response's status and body are checked on every handler, middleware and
+type the generator reads, whether or not a documented route reaches it: a
+hidden handler, a handler on a web route, a middleware that no route runs,
+a type that no body holds. A directive is compared with the code, as
+redundant or contradicting, on documented routes only.
+
 ## Summaries
 
 A summary is the first sentence of a handler's doc comment, or its
@@ -667,8 +675,6 @@ branch.
 
 ## Not supported
 
-- **Directives on code that no documented route reaches** are checked for
-  spelling and place, and not for the types they name.
 - **Response headers.**
 - **`auth.Can` and `auth.Allows`.** A denial is their `false`, and the
   error they return is the policy's own, such as the 404 of a row it looks
