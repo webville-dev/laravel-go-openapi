@@ -244,7 +244,7 @@ func TestDirectivesOnCodeNoRouteReachesAreChecked(t *testing.T) {
 
 	var got []string
 	for _, warning := range doc.warnings {
-		if strings.HasPrefix(warning, "handlers/misuse/unreached.go:") || strings.HasPrefix(warning, "middleware/unused.go:") {
+		if strings.HasPrefix(warning, "handlers/misuse/unreached.go:") || strings.HasPrefix(warning, "middleware/unused.go:") || strings.HasPrefix(warning, "middleware/methods.go:") {
 			got = append(got, warning)
 		}
 	}
@@ -268,6 +268,12 @@ func TestDirectivesOnCodeNoRouteReachesAreChecked(t *testing.T) {
 		`handlers/misuse/unreached.go:53: Both has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied`,
 		`handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't a type this file can see`,
 		`handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see`,
+		`handlers/misuse/unreached.go:70: //openapi:summary Shows a retired thing restates the doc comment's first sentence: remove it`,
+		`handlers/misuse/unreached.go:71: //openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them`,
+		// A middleware's responses are read from its type, so a method's
+		// have no effect, and the type that one names isn't looked for.
+		`middleware/methods.go:10: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall`,
+		`middleware/methods.go:11: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall`,
 		`middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see`,
 		`middleware/unused.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type`,
 		`middleware/unused.go:9: //openapi:response names "fixture/nowhere".User, but the application has no package "fixture/nowhere"`,

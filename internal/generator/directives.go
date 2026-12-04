@@ -369,9 +369,13 @@ func (g *generator) checkHandlers() {
 						continue
 					}
 					handles, guards := declShape(pkg, decl)
+					owner := receiverName(decl)
 					for _, d := range list {
 						switch {
-						case handles, guards && d.name == "response":
+						case handles:
+						case guards && d.name == "response" && owner != "":
+							g.diagnose(d.pos, fmt.Sprintf("%s.%s is a method, so //openapi:response has no effect: declare the middleware's responses on its type, %s", owner, decl.Name.Name, owner))
+						case guards && d.name == "response":
 						case guards:
 							g.diagnose(d.pos, fmt.Sprintf("%s is a middleware, which takes //openapi:response alone: //openapi:%s has no effect", decl.Name.Name, d.name))
 						default:
@@ -452,10 +456,15 @@ func (g *generator) checkDirectives() {
 			for _, decl := range file.Decls {
 				switch decl := decl.(type) {
 				case *ast.FuncDecl:
-					// On any other function the directive has no effect,
-					// which checkHandlers reports.
-					if handles, guards := declShape(pkg, decl); handles || guards {
+					// On any other function, and on a middleware's
+					// method, the directive has no effect, which
+					// checkHandlers reports.
+					handles, guards := declShape(pkg, decl)
+					if handles || guards && receiverName(decl) == "" {
 						responses(decl.Name.Pos())
+					}
+					if handles {
+						g.restated(g.directives[decl.Name.Pos()], docText(decl.Doc), decl.Name.Name)
 					}
 				case *ast.GenDecl:
 					for _, one := range decl.Specs {
@@ -473,6 +482,44 @@ func (g *generator) checkDirectives() {
 					}
 				}
 			}
+		}
+	}
+}
+
+// receiverName returns the name of the type that a method is declared
+// on, or "" for a function.
+func receiverName(decl *ast.FuncDecl) string {
+	if decl.Recv == nil || len(decl.Recv.List) == 0 {
+		return ""
+	}
+	t := decl.Recv.List[0].Type
+	for {
+		switch e := t.(type) {
+		case *ast.StarExpr:
+			t = e.X
+		case *ast.IndexExpr:
+			t = e.X
+		case *ast.IndexListExpr:
+			t = e.X
+		case *ast.Ident:
+			return e.Name
+		default:
+			return ""
+		}
+	}
+}
+
+// restated reports a handler's //openapi:summary and //openapi:deprecated
+// that say what its doc comment, doc, already says. name is the handler's.
+func (g *generator) restated(list []*directive, doc, name string) {
+	if d := first(list, "summary"); d != nil {
+		if summary, _, _ := summarize(doc, name); d.args == summary {
+			g.diagnose(d.pos, fmt.Sprintf("%s restates the doc comment's first sentence: remove it", d))
+		}
+	}
+	if d := first(list, "deprecated"); d != nil {
+		if _, already := deprecation(nil, doc, ""); already {
+			g.diagnose(d.pos, "//openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them")
 		}
 	}
 }

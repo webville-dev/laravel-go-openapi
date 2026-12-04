@@ -62,3 +62,13 @@ type Spare struct {
 //
 //openapi:type Nope | Other
 type Loose any
+
+// Retired shows a retired thing.
+//
+// Deprecated: Use Orphan.
+//
+//openapi:summary Shows a retired thing
+//openapi:deprecated
+func Retired(r *web.Request) *web.Response {
+	return web.NoContent()
+}

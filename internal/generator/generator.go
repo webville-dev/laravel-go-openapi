@@ -928,16 +928,9 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	doc := docText(decl.decl.Doc)
 	b.op.Tags = b.tag(decl.pkg, route, append(slices.Clone(own), shared...))
 	b.op.Summary, b.op.Description, _ = summarize(doc, fn.Name())
+	g.restated(own, doc, fn.Name())
 	if d := first(own, "summary"); d != nil {
-		if d.args == b.op.Summary {
-			g.diagnose(d.pos, fmt.Sprintf("%s restates the doc comment's first sentence: remove it", d))
-		}
 		b.op.Summary = d.args
-	}
-	if d := first(own, "deprecated"); d != nil {
-		if _, already := deprecation(nil, doc, ""); already {
-			g.diagnose(d.pos, "//openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them")
-		}
 	}
 	if described := named(own, "description"); len(described) > 0 {
 		b.op.Description = text(described)

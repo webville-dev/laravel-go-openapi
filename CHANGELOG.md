@@ -21,6 +21,12 @@ sees it as a stale document after an upgrade.
   route. An application with such a directive gets warnings it didn't
   have, and fails `--strict` until the directive is fixed or removed. The
   document is the same.
+- A handler's `//openapi:summary` that repeats its doc comment's first
+  sentence, and its `//openapi:deprecated` beside a `Deprecated:`
+  paragraph, are reported on every handler, not only on documented ones.
+- `//openapi:response` on a middleware type's `Handle` method is a
+  warning. It never had an effect: a middleware type's responses are read
+  from the type itself.
 
 ## v0.3.0 — 2026-12-04
 

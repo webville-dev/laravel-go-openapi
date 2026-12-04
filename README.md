@@ -365,7 +365,8 @@ the operand of a `%w` does.
 
 A middleware built by a closure can't be read, and is a warning.
 `//openapi:response` on a middleware documents what it answers on every
-route behind it.
+route behind it. A middleware type takes it on the type, not on its
+`Handle` method, where it is a warning.
 
 ### Query parameters
 
@@ -638,8 +639,10 @@ types that `//openapi:type` and `//openapi:response` name, and a declared
 response's status and body are checked on every handler, middleware and
 type the generator reads, whether or not a documented route reaches it: a
 hidden handler, a handler on a web route, a middleware that no route runs,
-a type that no body holds. A directive is compared with the code, as
-redundant or contradicting, on documented routes only.
+a type that no body holds. So is a handler's `//openapi:summary` or
+`//openapi:deprecated` that repeats its doc comment. A directive is
+compared with what the code does, as redundant or contradicting, on
+documented routes only.
 
 ## Summaries
 

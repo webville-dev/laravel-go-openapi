@@ -72,6 +72,10 @@ handlers/misuse/unreached.go:44: //openapi:type Other |: a member is missing bet
 handlers/misuse/unreached.go:53: Both has both //openapi:freeform and //openapi:type, which can't both be so: neither is applied
 handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't a type this file can see
 handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see
+handlers/misuse/unreached.go:70: //openapi:summary Shows a retired thing restates the doc comment's first sentence: remove it
+handlers/misuse/unreached.go:71: //openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them
+middleware/methods.go:10: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall
+middleware/methods.go:11: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall
 middleware/middleware.go:8: Gate is a middleware, which takes //openapi:response alone: //openapi:summary has no effect
 middleware/middleware.go:16: Unused can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method
 middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see
