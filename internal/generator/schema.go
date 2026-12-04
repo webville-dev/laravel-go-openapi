@@ -7,6 +7,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -714,25 +715,7 @@ func enumNames(typeName string, constants []string) []string {
 // as much of its package's path as tells it apart, then a number.
 func (g *generator) name(key string, t *types.Named) string {
 	var built strings.Builder
-	built.WriteString(t.Obj().Name())
-	if args := t.TypeArgs(); args != nil {
-		for arg := range args.Types() {
-			inner, _ := strip(arg)
-			// Envelope[[]Ticket] is EnvelopeTicketList, apart from
-			// Envelope[Ticket]'s EnvelopeTicket.
-			lists := 0
-			for {
-				slice, ok := inner.Underlying().(*types.Slice)
-				if _, named := inner.(*types.Named); !ok || named {
-					break
-				}
-				inner, _ = strip(slice.Elem())
-				lists++
-			}
-			built.WriteString(exportedName(typeName(inner)))
-			built.WriteString(strings.Repeat("List", lists))
-		}
-	}
+	built.WriteString(stem(t))
 
 	mode, id, _ := strings.Cut(key, ":")
 	if mode == "bound" {
@@ -789,6 +772,33 @@ func (g *generator) name(key string, t *types.Named) string {
 			return fallback(name)
 		}
 	}
+}
+
+// stem is the start of the name of a named type's component: the type's
+// name, with its type arguments' names after it.
+func stem(t *types.Named) string {
+	var built strings.Builder
+	built.WriteString(t.Obj().Name())
+	if args := t.TypeArgs(); args != nil {
+		for arg := range args.Types() {
+			inner, _ := strip(arg)
+			// Envelope[[]Ticket] is EnvelopeTicketList, apart from
+			// Envelope[Ticket]'s EnvelopeTicket.
+			lists := 0
+			for {
+				slice, ok := inner.Underlying().(*types.Slice)
+				if _, named := inner.(*types.Named); !ok || named {
+					break
+				}
+				inner, _ = strip(slice.Elem())
+				lists++
+			}
+			built.WriteString(exportedName(typeName(inner)))
+			built.WriteString(strings.Repeat("List", lists))
+		}
+	}
+
+	return built.String()
 }
 
 // pascal writes a package's name or path as the start of a component's
@@ -869,9 +879,11 @@ func (g *generator) described(t *types.Named, schema *spec.Schema) *spec.Schema 
 }
 
 // form returns the schema of a request body that is read into t and held
-// to the rules a handler passes. It is written out where it is read, and
-// isn't a component: a named struct's component is the struct by its own
-// rules, which another handler may validate it by. It is nil for a type
+// to the rules a handler passes. A named struct's component is the struct
+// by its own rules, which another handler may validate it by, so the body
+// of a named struct is a component of its own, named for the function that
+// passes the rules once every route is read (see generator.nameHeld). An
+// unnamed struct's is written out where it is read. It is nil for a type
 // whose schema isn't its fields with their rules, which is documented as
 // it is anywhere else.
 func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema {
@@ -892,14 +904,143 @@ func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema
 	}
 
 	rules := g.passedRules(t, given)
-	g.shapes++
-	defer func() { g.shapes-- }()
-	schema := g.object(st, request, rules, "")
-	if isNamed {
-		schema = g.described(named, schema)
+	var fn *types.Func
+	if decl := given.f.decl.decl; decl != nil {
+		fn, _ = given.f.info().Defs[decl.Name].(*types.Func)
+	}
+	if !isNamed || fn == nil {
+		g.shapes++
+		defer func() { g.shapes-- }()
+
+		return g.heldSchema(named, st, rules, "")
+	}
+
+	key := types.TypeString(named, nil) + " " + fn.FullName()
+	group, ok := g.heldForms[key]
+	if !ok {
+		group = &heldBody{t: named, st: st, fn: fn, calls: map[token.Pos]*heldCall{}}
+		g.heldForms[key] = group
+	}
+	call, ok := group.calls[given.call.Pos()]
+	if !ok {
+		call = &heldCall{rules: rules, route: g.route}
+		group.calls[given.call.Pos()] = call
+	}
+	ref := &spec.Schema{}
+	call.refs = append(call.refs, ref)
+
+	return ref
+}
+
+// heldBody is the body that a function reads into a named struct, held to
+// the rules that it passes.
+type heldBody struct {
+	t  *types.Named
+	st *types.Struct
+	fn *types.Func
+	// calls are the calls that pass the rules, by their position.
+	calls map[token.Pos]*heldCall
+}
+
+// heldCall is a call that passes rules: the rules, the first route that
+// reads it, and the references to its body, which nameHeld fills in.
+type heldCall struct {
+	rules map[*types.Var]*fieldRules
+	route string
+	refs  []*spec.Schema
+}
+
+// heldSchema returns the schema of st's fields held to rules. t is the
+// named type, or nil, and parent is the component's name, or "".
+func (g *generator) heldSchema(t *types.Named, st *types.Struct, rules map[*types.Var]*fieldRules, parent string) *spec.Schema {
+	schema := g.object(st, request, rules, parent)
+	if t != nil {
+		schema = g.described(t, schema)
 	}
 
 	return schema
+}
+
+// nameHeld names the bodies that functions hold to the rules they pass,
+// once every route is read: the types of the application have their names
+// by then, and keep them. A body is the type's name and the function's, as
+// SquadRename, whichever routes read it. A function with two such calls
+// into one type has no one body to name for itself, so each is written out
+// where it is read.
+func (g *generator) nameHeld() {
+	route := g.route
+	defer func() { g.route = route }()
+
+	for _, key := range slices.Sorted(maps.Keys(g.heldForms)) {
+		group := g.heldForms[key]
+		if len(group.calls) > 1 {
+			for _, at := range slices.Sorted(maps.Keys(group.calls)) {
+				call := group.calls[at]
+				g.route = call.route
+				schema := g.apart(func() *spec.Schema { return g.heldSchema(group.t, group.st, call.rules, "") })
+				for _, ref := range call.refs {
+					*ref = *schema
+				}
+			}
+
+			continue
+		}
+
+		for _, call := range group.calls {
+			g.route = call.route
+			name := g.heldName(key, group)
+			g.schemas.Set(name, g.apart(func() *spec.Schema { return g.heldSchema(group.t, group.st, call.rules, name) }))
+			for _, ref := range call.refs {
+				ref.Ref = "#/components/schemas/" + name
+			}
+		}
+	}
+}
+
+// heldName reserves the name of a held body: the type's name and the
+// function's, then with the method's receiver between them, then with as
+// much of the function's package path in front as is free, then a number.
+func (g *generator) heldName(key string, group *heldBody) string {
+	base := stem(group.t) + exportedName(group.fn.Name())
+	candidates := []string{base}
+	if recv := group.fn.Signature().Recv(); recv != nil {
+		inner, _ := strip(recv.Type())
+		if named, ok := inner.(*types.Named); ok {
+			candidates = append(candidates, stem(group.t)+named.Obj().Name()+exportedName(group.fn.Name()))
+		}
+	}
+	if pkg := group.fn.Pkg(); pkg != nil {
+		segments := strings.Split(pkg.Path(), "/")
+		segments[len(segments)-1] = pkg.Name()
+		for i := range slices.Backward(segments) {
+			candidates = append(candidates, pascal(strings.Join(segments[i:], "/"))+base)
+		}
+	}
+	take := func(name string) string {
+		g.taken[name] = "held:" + key
+		if name != base {
+			g.note(group.fn.Pos(), fmt.Sprintf("the body that %s validates is documented as %s, as the document has a %s of its own: rename the function to choose its name", group.fn.Name(), name, base))
+		}
+
+		return name
+	}
+	for _, candidate := range candidates {
+		if !g.isTaken(candidate) {
+			return take(candidate)
+		}
+	}
+	for i := 2; ; i++ {
+		if candidate := fmt.Sprintf("%s%d", base, i); !g.isTaken(candidate) {
+			return take(candidate)
+		}
+	}
+}
+
+// isTaken reports whether a component has the name.
+func (g *generator) isTaken(name string) bool {
+	_, taken := g.taken[name]
+
+	return taken
 }
 
 // ruled reports whether validating a value of t would check anything: t,

@@ -155,3 +155,62 @@ func Held(r *web.Request) *web.Response {
 
 	return web.NoContent()
 }
+
+// Same passes the rules that Squad has of its own.
+func Same(r *web.Request) *web.Response {
+	var squad Squad
+	if err := r.ValidateInto(&squad,
+		rule.Field(&squad.Name, rule.Required, rule.Max(50)),
+		rule.Field(&squad.Seats, rule.Required, rule.Min(1)),
+	); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+// SquadRetitle has the name that Retitle's body would have.
+type SquadRetitle struct {
+	Title string `json:"title"`
+}
+
+// Retitled answers with a SquadRetitle.
+func Retitled(r *web.Request) *web.Response {
+	return web.JSON(SquadRetitle{})
+}
+
+// Retitle validates a squad by the handler's rules.
+func Retitle(r *web.Request) *web.Response {
+	var squad Squad
+	if err := r.ValidateInto(&squad, rule.Field(&squad.Name, rule.Required)); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+// Either validates a squad by one handler's rules or another's, in the
+// one helper.
+func Either(r *web.Request) *web.Response {
+	return validateSquad(r, true)
+}
+
+// Or is Either's other half.
+func Or(r *web.Request) *web.Response {
+	return validateSquad(r, false)
+}
+
+func validateSquad(r *web.Request, strict bool) *web.Response {
+	var squad Squad
+	if strict {
+		if err := r.ValidateInto(&squad, rule.Field(&squad.Name, rule.Required, rule.Max(10))); err != nil {
+			return web.Fail(err)
+		}
+	} else {
+		if err := r.ValidateInto(&squad, rule.Field(&squad.Seats, rule.Min(2))); err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	return web.NoContent()
+}

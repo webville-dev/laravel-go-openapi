@@ -61,11 +61,12 @@ func TestRulesPassedByTheHandlerReplaceTheFormsOwn(t *testing.T) {
 	}
 
 	// The form's component is the form by its own rules, so a body that is
-	// held to other rules is written out where it is read.
+	// held to other rules is a component of its own, named for the handler.
 	equal(t, "the body by the form's rules", body("/api/squads"), map[string]any{"$ref": "#/components/schemas/Squad"})
 	equal(t, "the form's required fields", doc.schema("Squad", "required"), []string{"name", "seats"})
 	equal(t, "the form's name", doc.schema("Squad", "properties", "name", "maxLength"), 50)
-	equal(t, "the body by the handler's rules", body("/api/squads/rename"), map[string]any{
+	equal(t, "the body by the handler's rules", body("/api/squads/rename"), map[string]any{"$ref": "#/components/schemas/SquadRename"})
+	equal(t, "the handler's component", doc.schema("SquadRename"), map[string]any{
 		"description": "A group of people with seats.",
 		"type":        "object",
 		"properties": map[string]any{
@@ -93,7 +94,8 @@ func TestRulesPassedByTheHandlerThatCantBeReadAreAWarning(t *testing.T) {
 		get("/api/squads/held", "fixture/handlers/inline.Held"),
 	)
 
-	equal(t, "the body", doc.at("paths", "/api/squads/spread", "post", "requestBody", "content", "application/json", "schema"), map[string]any{
+	equal(t, "the body", doc.at("paths", "/api/squads/spread", "post", "requestBody", "content", "application/json", "schema"), map[string]any{"$ref": "#/components/schemas/SquadSpread"})
+	equal(t, "the handler's component", doc.schema("SquadSpread"), map[string]any{
 		"description": "A group of people with seats.",
 		"type":        "object",
 		"properties": map[string]any{
@@ -108,5 +110,61 @@ func TestRulesPassedByTheHandlerThatCantBeReadAreAWarning(t *testing.T) {
 	doc.wantWarnings(
 		"handlers/inline/inline.go:138: POST /api/squads/spread: the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them",
 		"handlers/inline/inline.go:152: GET /api/squads/held: this field's rules aren't a rule.Field call, so they can't be read",
+	)
+}
+
+// A body held to a handler's rules is named for the type and the function
+// that passes the rules, whatever else the document holds and in whatever
+// order the routes are read.
+func TestABodyHeldToTheHandlersRulesIsNamedForTheHandler(t *testing.T) {
+	doc := documentOf(t, generator.Config{ExactLengths: true},
+		post("/api/squads/retitle", "fixture/handlers/inline.Retitle"),
+		get("/api/squads/retitled", "fixture/handlers/inline.Retitled"),
+		post("/api/squads/rename", "fixture/handlers/inline.Rename"),
+		post("/api/squads/{squad}/rename", "fixture/handlers/inline.Rename"),
+		post("/api/squads/same", "fixture/handlers/inline.Same"),
+		post("/api/squads", "fixture/handlers/inline.Create"),
+		post("/api/squads/either", "fixture/handlers/inline.Either"),
+		post("/api/squads/or", "fixture/handlers/inline.Or"),
+	)
+	body := func(path string) any {
+		return doc.at("paths", path, "post", "requestBody", "content", "application/json", "schema")
+	}
+	ref := func(name string) any { return map[string]any{"$ref": "#/components/schemas/" + name} }
+
+	// A type of the application keeps its name, though the route that
+	// reads it comes after the handler's.
+	equal(t, "the type of that name", doc.schema("SquadRetitle", "properties", "title", "type"), "string")
+	equal(t, "the handler's body", body("/api/squads/retitle"), ref("InlineSquadRetitle"))
+	equal(t, "the handler's component", doc.schema("InlineSquadRetitle", "required"), []string{"name"})
+
+	equal(t, "one handler on two routes", body("/api/squads/{squad}/rename"), ref("SquadRename"))
+	// The name is the handler's, even where its rules are the form's own:
+	// a rule changed on either side doesn't rename it.
+	equal(t, "rules the same as the form's", body("/api/squads/same"), ref("SquadSame"))
+	equal(t, "the form", body("/api/squads"), ref("Squad"))
+
+	// One function that passes two sets of rules has no one body to name
+	// for itself, so each is written out.
+	equal(t, "one of the helper's bodies", body("/api/squads/either"), map[string]any{
+		"description": "A group of people with seats.",
+		"type":        "object",
+		"properties": map[string]any{
+			"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 10},
+			"seats": map[string]any{"type": "integer", "format": "int64"},
+		},
+		"required": []string{"name"},
+	})
+	equal(t, "the helper's other body", body("/api/squads/or"), map[string]any{
+		"description": "A group of people with seats.",
+		"type":        "object",
+		"properties": map[string]any{
+			"name":  map[string]any{"type": "string"},
+			"seats": map[string]any{"type": "integer", "format": "int64", "minimum": 2},
+		},
+	})
+	equal(t, "no component for the helper", doc.schema("SquadValidateSquad"), nil)
+	doc.wantWarnings(
+		"handlers/inline/inline.go:183: POST /api/squads/retitle: the body that Retitle validates is documented as InlineSquadRetitle, as the document has a SquadRetitle of its own: rename the function to choose its name",
 	)
 }

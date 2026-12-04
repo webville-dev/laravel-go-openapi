@@ -1078,23 +1078,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "A group of people with seats.",
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "description": "Must be at most 80 characters, not counting surrounding whitespace.",
-                    "type": "string",
-                    "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,78}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
-                    "minLength": 1
-                  },
-                  "seats": {
-                    "type": "integer",
-                    "format": "int64"
-                  }
-                },
-                "required": [
-                  "name"
-                ]
+                "$ref": "#/components/schemas/SquadRename"
               }
             }
           }
@@ -1215,17 +1199,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "A group of people with seats.",
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "seats": {
-                    "type": "integer",
-                    "format": "int64"
-                  }
-                }
+                "$ref": "#/components/schemas/SquadSpread"
               }
             }
           }
@@ -1491,6 +1465,38 @@
           "name",
           "seats"
         ]
+      },
+      "SquadRename": {
+        "description": "A group of people with seats.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Must be at most 80 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,78}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+            "minLength": 1
+          },
+          "seats": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SquadSpread": {
+        "description": "A group of people with seats.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "seats": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Status": {
         "description": "Whether a ticket still needs work.",

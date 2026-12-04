@@ -289,10 +289,11 @@ err := r.ValidateInto(&form,
 - The struct's own `Rules()` isn't documented for that call: a field the
   handler passes no rules for has none. A struct it embeds, and a struct
   one of its fields holds, keep their own `Rules()`, as they do in Laravel.
-- The request body is written out in the operation, and isn't a component,
-  also when the struct is a named type: `#/components/schemas/Squad` stays
-  the `Squad` that its own `Rules()` describes, for a handler that calls
-  `r.Validate[Squad]()`.
+- A named struct's body is a [component of its own](#component-names),
+  named for the function, as `SquadRename`: `#/components/schemas/Squad`
+  stays the `Squad` that its own `Rules()` describes, for a handler that
+  calls `r.Validate[Squad]()`. An unnamed struct's is written out in the
+  operation.
 - A list that is spread into the call, as `r.ValidateInto(&form,
   fields...)`, is built when the request arrives, and an empty one leaves
   the struct's own `Rules()` in force. Neither is documented: the fields
@@ -427,6 +428,16 @@ of its own, `PostUnvalidated`, with the fields and none of the rules. It
 has that name whether or not another handler validates the form, so the
 validated form is `Post` whichever is read first. A form with no rules
 anywhere in it is the same either way, and has one component.
+
+A form that a function validates by [rules it passes](#rules-the-handler-passes)
+has a component named after the form and the function: `PostRename` for
+`Rename`, whichever routes call it, and even when the rules are the
+form's own, so that changing a rule never renames it. These are named
+after every other component, so a type of the application keeps its name:
+if the application has a `PostRename` of its own, the body is
+`PostsPostRename` for a function in package `posts`, and the command reports
+it. A function that passes rules for one form in two calls has no one body
+to name, and each is written out in its operation.
 
 Two types of one name in different packages can't share a component. The
 first to be documented keeps the name, and the next has its package's name

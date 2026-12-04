@@ -20,12 +20,13 @@ sees it as a stale document after an upgrade.
   the request was documented by the struct's own `Rules()`, which Laravel
   doesn't run for such a call, or with no rules at all. An operation that
   passes rules now has them in its body or its query parameters, with the
-  required fields and the 400 of a required query parameter. Its body is
-  written out in the operation rather than referring to the struct's
-  component, which stays the struct by its own rules, so a generated
-  client has an unnamed type for that body where it had the component's.
-  A list of fields spread into the call can't be read: the fields are
-  documented without rules, with a warning.
+  required fields and the 400 of a required query parameter. A named
+  struct's body is a component named after the struct and the function
+  that passes the rules, such as `SquadRename`, since the struct's own
+  component stays the struct by its own rules: a generated client has a
+  new type for that body where it had the struct's. A list of fields
+  spread into the call can't be read: the fields are documented without
+  rules, with a warning.
 - `auth.AuthorizeFor`, which asks a policy about someone other than the
   request's user, is read as `auth.Authorize` is: a 403, and whatever the
   policy answers with, such as the 404 of a row it looks up. An operation

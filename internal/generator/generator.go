@@ -192,6 +192,9 @@ type generator struct {
 	// the other way.
 	names map[string]string
 	taken map[string]string
+	// heldForms are the bodies that functions hold to the rules they pass,
+	// by the type and the function, named once every route is read.
+	heldForms map[string]*heldBody
 	// expanding are the named types whose schemas are being built, from
 	// the one that was asked for to the one the walk is in, and shapes is
 	// how many lists, maps, and structs the walk is inside. cuts counts
@@ -288,6 +291,7 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 		schemas:   spec.NewMap[*spec.Schema](),
 		names:     map[string]string{},
 		taken:     map[string]string{},
+		heldForms: map[string]*heldBody{},
 		rules:     map[*types.TypeName]*typeRules{},
 
 		directives:        map[token.Pos][]*directive{},
@@ -352,6 +356,7 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 		}
 	}
 
+	g.nameHeld()
 	g.identify(identified)
 	g.route = ""
 	doc.Tags = g.tagList()
