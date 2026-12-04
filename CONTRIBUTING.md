@@ -472,7 +472,9 @@ become a warning.
    and asks pkg.go.dev to show it. Read the module zip it lists: only what
    should ship. Don't ask the proxy or `sum.golang.org` for the version by
    hand in the first minutes after the push. Asked too early, they can
-   remember the miss for hours: v0.2.0 waited nine. If the workflow's
+   remember the miss for hours: v0.2.0 waited nine. v0.3.0 missed too,
+   asked 5, 10 and 15 minutes after the push, so a miss isn't only from
+   asking early; each ask now prints the proxy's error. If the workflow's
    three asks all miss, run `make release/proxy VERSION=vX.Y.Z
    PROXY_WAIT=0` once, hours later, instead of asking again soon.
 

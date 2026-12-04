@@ -178,5 +178,7 @@ release/proxy:
 					echo "pkg.go.dev didn't take the request; it shows the version once it reads the index" >&2; \
 				exit 0; \
 			fi; \
+			error=$$(printf '%s' "$$info" | sed -n 's/^[[:space:]]*"Error": "\(.*\)",\{0,1\}$$/\1/p'); \
+			echo "proxy.golang.org: $${error:-no answer}" >&2; \
 		done; \
 		echo "proxy.golang.org doesn't serve $(MODULE)@$(VERSION) yet. It may remember the miss for hours, so don't keep asking: run make release/proxy VERSION=$(VERSION) PROXY_WAIT=0 again in a few hours." >&2; exit 1
