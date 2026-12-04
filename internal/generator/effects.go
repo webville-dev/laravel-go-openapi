@@ -235,10 +235,11 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 
 		return last(causes{{status: http.StatusUnauthorized}, {http.StatusForbidden, reasonVerifyLink}}), true
 
-	case key == authPkg+".Authorize":
+	case key == authPkg+".Authorize" || key == authPkg+".AuthorizeFor":
 		b.implied(http.StatusForbidden)
-		// The policy's own error is the one Authorize returns.
-		return last(f.causesOf(arg(1))), true
+		// The policy's own error is the one both return. The policy is the
+		// last argument: AuthorizeFor is given who it asks about before it.
+		return last(f.causesOf(arg(len(call.Args) - 1))), true
 
 	case key == authPkg+".Found":
 		// A missing user is nil, nil.

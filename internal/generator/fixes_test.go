@@ -276,6 +276,8 @@ func TestAMissingRowIsA404WhereItFailsTheRequest(t *testing.T) {
 		{"Found", []string{"200"}},
 		{"Hidden", []string{"204", "403", "404", "410"}},
 		{"Owned", []string{"204", "403", "404"}},
+		// AuthorizeFor asks the policy about someone it is given.
+		{"Assigned", []string{"204", "403", "404"}},
 		{"Literal", []string{"204", "402"}},
 	}
 

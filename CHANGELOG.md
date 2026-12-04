@@ -26,6 +26,10 @@ sees it as a stale document after an upgrade.
   client has an unnamed type for that body where it had the component's.
   A list of fields spread into the call can't be read: the fields are
   documented without rules, with a warning.
+- `auth.AuthorizeFor`, which asks a policy about someone other than the
+  request's user, is read as `auth.Authorize` is: a 403, and whatever the
+  policy answers with, such as the 404 of a row it looks up. An operation
+  that calls it has those responses now.
 
 ## v0.2.0 — 2026-12-03
 

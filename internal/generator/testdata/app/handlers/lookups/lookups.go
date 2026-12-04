@@ -256,6 +256,37 @@ func Owned(r *web.Request) *web.Response {
 	return web.NoContent()
 }
 
+// desk is where tickets are handled: someone a policy asks about who
+// isn't the request's user.
+type desk struct {
+	ID int64
+}
+
+// handlesTicket looks up who the ticket is assigned to, and lets a missing
+// one fail the request.
+func handlesTicket(ticket *models.Ticket) func(context.Context, *desk) error {
+	return func(ctx context.Context, d *desk) error {
+		assignee, err := model.Query[models.User]().WhereEq("id", ticket.ID).First(ctx)
+		if err != nil {
+			return err
+		}
+		if assignee.ID != d.ID {
+			return auth.Deny("Another desk handles this ticket.")
+		}
+
+		return nil
+	}
+}
+
+// Assigned asks a policy about a desk, and not about the user.
+func Assigned(r *web.Request) *web.Response {
+	if err := auth.AuthorizeFor(r, &desk{}, handlesTicket(&models.Ticket{})); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
 // Literal fails with an error it builds.
 func Literal(r *web.Request) *web.Response {
 	if r.Method == http.MethodHead {

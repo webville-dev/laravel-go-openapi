@@ -314,7 +314,7 @@ err := r.ValidateInto(&form,
 | `web.Events`, `web.StreamEvents` | 200 as `text/event-stream` |
 | A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep, with the arguments it is called with (see below) |
 | `web.Abort(code)`, `web.Abortf`, `web.Errorf`, `web.Error{Status: code}` | That status, with the error schema. A constant message describes the response, with each formatted value as `…` |
-| `auth.Authorize` | 403, and whatever the policy it calls answers with. `DenyAsNotFound` is 404, `DenyWithStatus(code)` that status |
+| `auth.Authorize`, `auth.AuthorizeFor` | 403, and whatever the policy it calls answers with. `DenyAsNotFound` is 404, `DenyWithStatus(code)` that status |
 | `First`, `Sole`, `Find`, `FindMorph`, `auth.Found` | 404, where the error reaches the response (see below) |
 | Validating a body | 422 with the validation error schema |
 | Reading the query | 400, when a parameter is required |
