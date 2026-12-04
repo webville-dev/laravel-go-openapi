@@ -15,6 +15,17 @@ sees it as a stale document after an upgrade.
   `func(ctx context.Context, user *U) error`, among other things, so the
   application's own code may need its changes too. The document of an
   application that already built against v0.2.0 is the same.
+- The rules a handler passes to `r.ValidateInto(&form, rule.Field(...))`,
+  `r.ValidateInInto` and `r.QueryInto` are documented. They were ignored:
+  the request was documented by the struct's own `Rules()`, which Laravel
+  doesn't run for such a call, or with no rules at all. An operation that
+  passes rules now has them in its body or its query parameters, with the
+  required fields and the 400 of a required query parameter. Its body is
+  written out in the operation rather than referring to the struct's
+  component, which stays the struct by its own rules, so a generated
+  client has an unnamed type for that body where it had the component's.
+  A list of fields spread into the call can't be read: the fields are
+  documented without rules, with a warning.
 
 ## v0.2.0 — 2026-12-03
 

@@ -222,6 +222,7 @@ API's origin when it isn't the page's.
 | Code | Document |
 | --- | --- |
 | `r.Validate[T]()`, `r.ValidateInto(&x)` | `requestBody` with T's schema and its [rules](#rules), as `application/json` |
+| `r.ValidateInto(&x, rule.Field(&x.Name, ...))`, `r.ValidateInInto(bag, &x, ...)`, `r.QueryInto(&x, ...)` | The request body, or the query parameters, by the [rules the handler passes](#rules-the-handler-passes) and not by x's own `Rules()` |
 | `r.Bind[T]()`, `r.BindInto(&x)` | `requestBody` with T's schema and none of its rules: Bind checks only that each value fits its field, so nothing is required. The 422 stays, for a value that doesn't fit |
 | A form with a `*web.Upload` or `[]*web.Upload` field | `multipart/form-data`, the field as `format: binary` |
 | `r.Query[T]()`, `r.QueryInto(&x)` | One query parameter per field; slices as `name[]`; defaults from the struct literal passed in. See [Query parameters](#query-parameters) |
@@ -233,7 +234,8 @@ API's origin when it isn't the page's.
 
 ### Rules
 
-Read from the AST of the form's `Rules()` method.
+Read from the AST of the form's `Rules()` method, or of the
+[rules a handler passes](#rules-the-handler-passes) in its place.
 
 | Rule | Schema |
 | --- | --- |
@@ -265,6 +267,37 @@ exactly: `IP` (either kind of address), `MACAddress` (whatever Go's
 `net.ParseMAC` reads), `Lowercase`, `Uppercase`, `NotRegex`,
 `DoesntStartWith`, `DoesntEndWith`, `Mimes`, `Extensions`, `Image`, and the
 rules that compare one field with another.
+
+### Rules the handler passes
+
+`ValidateInto`, `ValidateInInto`, and `QueryInto` take `rule.Field(...)`
+arguments, which Laravel runs in place of the `Rules()` method of the
+struct they read into. The generator reads them the same way, where they
+are written in the call:
+
+```go
+var form struct {
+	Name  string `json:"name"`
+	Seats int    `json:"seats"`
+}
+err := r.ValidateInto(&form,
+	rule.Field(&form.Name, rule.Required, rule.Max(120)),
+	rule.Field(&form.Seats, rule.Min(1)),
+)
+```
+
+- The struct's own `Rules()` isn't documented for that call: a field the
+  handler passes no rules for has none. A struct it embeds, and a struct
+  one of its fields holds, keep their own `Rules()`, as they do in Laravel.
+- The request body is written out in the operation, and isn't a component,
+  also when the struct is a named type: `#/components/schemas/Squad` stays
+  the `Squad` that its own `Rules()` describes, for a handler that calls
+  `r.Validate[Squad]()`.
+- A list that is spread into the call, as `r.ValidateInto(&form,
+  fields...)`, is built when the request arrives, and an empty one leaves
+  the struct's own `Rules()` in force. Neither is documented: the fields
+  have their types and no rules, with a warning. A single field's rules
+  held in a variable are a warning too, and the other fields are read.
 
 ### Responses and errors
 
@@ -632,9 +665,10 @@ branch.
   a warning: register a plain function for each route that calls the
   handler with its types.
 - **Rules built at run time**: a `[]validation.Rule` assembled in a loop, a
-  rule held in a variable, a limit that isn't a constant, and `In` over a
-  list that is built or changed at run time (declare the values with
-  `//openapi:type`).
+  rule held in a variable, a limit that isn't a constant, a list of fields
+  spread into `ValidateInto`, `ValidateInInto`, or `QueryInto`, and `In`
+  over a list that is built or changed at run time (declare the values
+  with `//openapi:type`).
 - **`any`, `map[string]any`, and types with a custom `MarshalJSON`**: an
   open schema, with a warning, until `//openapi:type` or
   `//openapi:freeform` says what they are. A slice of `any` has no

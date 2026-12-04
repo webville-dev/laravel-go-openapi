@@ -551,20 +551,20 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 		}
 
 	case webPkg + ".Request.Validate", webPkg + ".Request.ValidateIn":
-		b.body(f.result(call), call.Pos(), true)
+		b.body(f.result(call), call.Pos(), true, nil)
 	case webPkg + ".Request.ValidateInto":
-		b.body(pointee(f, arg(0)), call.Pos(), true)
+		b.body(pointee(f, arg(0)), call.Pos(), true, f.passed(call, 1))
 	case webPkg + ".Request.ValidateInInto":
-		b.body(pointee(f, arg(1)), call.Pos(), true)
+		b.body(pointee(f, arg(1)), call.Pos(), true, f.passed(call, 2))
 	case webPkg + ".Request.Bind":
-		b.body(f.result(call), call.Pos(), false)
+		b.body(f.result(call), call.Pos(), false, nil)
 	case webPkg + ".Request.BindInto":
-		b.body(pointee(f, arg(0)), call.Pos(), false)
+		b.body(pointee(f, arg(0)), call.Pos(), false, nil)
 
 	case webPkg + ".Request.Query":
-		b.query(f.result(call), nil, call.Pos())
+		b.query(f.result(call), nil, call.Pos(), nil)
 	case webPkg + ".Request.QueryInto":
-		b.query(pointee(f, arg(0)), f.defaults(arg(0)), call.Pos())
+		b.query(pointee(f, arg(0)), f.defaults(arg(0)), call.Pos(), f.passed(call, 1))
 	case webPkg + ".Request.Page":
 		b.paginate(f, "", arg(0))
 	case webPkg + ".Request.PageNamed":
@@ -756,8 +756,20 @@ func constValue(value constant.Value) (any, bool) {
 	return nil, false
 }
 
-// body documents the request body that the handler reads into t.
-func (b *builder) body(t types.Type, at token.Pos, validated bool) {
+// passed returns the rules that call passes after its first from
+// arguments, or nil when it passes none and the struct's own Rules method
+// is the one that runs.
+func (f *frame) passed(call *ast.CallExpr, from int) *passed {
+	if len(call.Args) <= from {
+		return nil
+	}
+
+	return &passed{f: f, call: call, from: from}
+}
+
+// body documents the request body that the handler reads into t. given
+// are the rules the handler passes for it, or nil when t's own are run.
+func (b *builder) body(t types.Type, at token.Pos, validated bool, given *passed) {
 	if t == nil || b.errorsOnly {
 		return
 	}
@@ -784,7 +796,14 @@ func (b *builder) body(t types.Type, at token.Pos, validated bool) {
 	if !validated {
 		m = bound
 	}
-	content.Set(media, &spec.MediaType{Schema: b.g.schema(t, m, at)})
+	var schema *spec.Schema
+	if given != nil {
+		schema = b.g.form(t, given, at)
+	}
+	if schema == nil {
+		schema = b.g.schema(t, m, at)
+	}
+	content.Set(media, &spec.MediaType{Schema: schema})
 	b.op.RequestBody = &spec.RequestBody{Required: true, Content: content}
 }
 
@@ -801,8 +820,9 @@ func hasMethod(t types.Type, name string) bool {
 
 // query documents the query string parameters that the handler reads into
 // t. A parameter that fails its rules is dropped unless it is required, so
-// only a required one can fail the request.
-func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
+// only a required one can fail the request. given are the rules the
+// handler passes for it, or nil when t's own are run.
+func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos, given *passed) {
 	if t == nil || b.errorsOnly {
 		return
 	}
@@ -819,6 +839,9 @@ func (b *builder) query(t types.Type, defaults map[string]any, at token.Pos) {
 	}
 
 	rules := b.g.rulesOf(t)
+	if given != nil {
+		rules = b.g.passedRules(t, given)
+	}
 	for _, field := range b.g.fields(st, request) {
 		schema, required := b.g.property(field, request, rules)
 		if value, ok := defaults[field.v.Name()]; ok {

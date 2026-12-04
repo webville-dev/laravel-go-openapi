@@ -151,16 +151,67 @@ func (g *generator) collectRules(named *types.Named, into map[*types.Var]*fieldR
 
 	maps.Copy(into, g.typeRules(named).fields)
 	if st, ok := named.Underlying().(*types.Struct); ok {
-		for i := range st.NumFields() {
-			if !st.Field(i).Embedded() {
-				continue
-			}
-			inner, _ := strip(st.Field(i).Type())
-			if embedded, ok := inner.(*types.Named); ok {
-				g.collectRules(embedded, into, seen)
-			}
+		g.embeddedRules(st, into, seen)
+	}
+}
+
+// embeddedRules adds to into the rules of the structs that st embeds.
+func (g *generator) embeddedRules(st *types.Struct, into map[*types.Var]*fieldRules, seen map[*types.TypeName]bool) {
+	for i := range st.NumFields() {
+		if !st.Field(i).Embedded() {
+			continue
+		}
+		inner, _ := strip(st.Field(i).Type())
+		if embedded, ok := inner.(*types.Named); ok {
+			g.collectRules(embedded, into, seen)
 		}
 	}
+}
+
+// passed are the rule.Field arguments that a handler passes to
+// ValidateInto, ValidateInInto, or QueryInto: the arguments of call from
+// the index from, as they are written in the function that f walks.
+type passed struct {
+	f    *frame
+	call *ast.CallExpr
+	from int
+}
+
+// passedRules returns the rules that a handler passes for the fields of
+// t, with those of the structs t embeds. Laravel runs them in place of
+// t's own Rules method, which isn't read here; a struct that t embeds or
+// holds is still checked by its own.
+//
+// A list that is spread into the call is built when the request arrives,
+// and an empty one would leave t's own rules in force, so neither is
+// known: the fields are documented without rules, with a warning.
+func (g *generator) passedRules(t types.Type, given *passed) map[*types.Var]*fieldRules {
+	own := &typeRules{fields: map[*types.Var]*fieldRules{}}
+	if given.call.Ellipsis.IsValid() {
+		g.warn(given.call.Pos(), "the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them")
+	} else {
+		info := given.f.info()
+		g.reading = &reading{info: info}
+		if body := given.f.decl.decl.Body; body != nil {
+			g.reading.locals = onceAssigned(info, body)
+		}
+		for _, arg := range given.call.Args[given.from:] {
+			g.readField(given.f.decl, arg, own)
+		}
+		g.reading = nil
+	}
+
+	rules := own.fields
+	seen := map[*types.TypeName]bool{}
+	inner, _ := strip(t)
+	if named, ok := inner.(*types.Named); ok {
+		seen[named.Obj()] = true
+	}
+	if st, ok := inner.Underlying().(*types.Struct); ok {
+		g.embeddedRules(st, rules, seen)
+	}
+
+	return rules
 }
 
 // typeRules reads the Rules method that named declares.

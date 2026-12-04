@@ -1,0 +1,112 @@
+package generator_test
+
+import (
+	"testing"
+
+	"github.com/webville-dev/laravel-go-openapi/internal/generator"
+)
+
+// Rules passed to ValidateInto, ValidateInInto, and QueryInto are the ones
+// Laravel runs, in place of the Rules method of the struct they are read
+// into. The structs it holds and embeds keep their own.
+func TestRulesPassedByTheHandlerAreDocumented(t *testing.T) {
+	doc := documentOf(t, generator.Config{ExactLengths: true},
+		post("/api/squads", "fixture/handlers/inline.Store"),
+		post("/api/squads/bagged", "fixture/handlers/inline.Bagged"),
+		get("/api/squads", "fixture/handlers/inline.Index"),
+	)
+	body := func(path string, keys ...string) any {
+		return doc.at(append([]string{"paths", path, "post", "requestBody", "content", "application/json", "schema"}, keys...)...)
+	}
+
+	equal(t, "ValidateInto's body", body("/api/squads"), map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 120},
+			"seats": map[string]any{"type": "integer", "format": "int64", "minimum": 1},
+			"lead":  map[string]any{"$ref": "#/components/schemas/Lead"},
+		},
+		"required": []string{"name"},
+	})
+	equal(t, "the held struct's own rules", doc.schema("Lead", "required"), []string{"email"})
+
+	equal(t, "ValidateInInto's body", body("/api/squads/bagged"), map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"reason": map[string]any{"type": "string", "minLength": 1},
+			"code":   map[string]any{"type": "string", "minLength": 6, "maxLength": 6},
+		},
+		"required": []string{"reason", "code"},
+	})
+
+	owner := doc.parameter("/api/squads", "get", "owner")
+	equal(t, "QueryInto's required parameter", owner["required"], true)
+	equal(t, "QueryInto's required parameter's schema", owner["schema"], map[string]any{"type": "string", "format": "uuid", "minLength": 1})
+	equal(t, "QueryInto's optional parameter", doc.parameter("/api/squads", "get", "limit")["schema"], map[string]any{
+		"type": "integer", "format": "int64", "minimum": 1, "maximum": 100,
+	})
+	// A required parameter is the one that can fail the request.
+	equal(t, "QueryInto's statuses", doc.statuses("/api/squads", "get"), []string{"204", "400"})
+	doc.wantWarnings()
+}
+
+func TestRulesPassedByTheHandlerReplaceTheFormsOwn(t *testing.T) {
+	doc := documentOf(t, generator.Config{ExactLengths: true},
+		post("/api/squads", "fixture/handlers/inline.Create"),
+		post("/api/squads/rename", "fixture/handlers/inline.Rename"),
+		get("/api/squads/search", "fixture/handlers/inline.Search"),
+	)
+	body := func(path string) any {
+		return doc.at("paths", path, "post", "requestBody", "content", "application/json", "schema")
+	}
+
+	// The form's component is the form by its own rules, so a body that is
+	// held to other rules is written out where it is read.
+	equal(t, "the body by the form's rules", body("/api/squads"), map[string]any{"$ref": "#/components/schemas/Squad"})
+	equal(t, "the form's required fields", doc.schema("Squad", "required"), []string{"name", "seats"})
+	equal(t, "the form's name", doc.schema("Squad", "properties", "name", "maxLength"), 50)
+	equal(t, "the body by the handler's rules", body("/api/squads/rename"), map[string]any{
+		"description": "A group of people with seats.",
+		"type":        "object",
+		"properties": map[string]any{
+			"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 80},
+			"seats": map[string]any{"type": "integer", "format": "int64"},
+		},
+		"required": []string{"name"},
+	})
+
+	term := doc.parameter("/api/squads/search", "get", "term")
+	equal(t, "the parameter the form requires", term["required"], nil)
+	equal(t, "the parameter's schema", term["schema"], map[string]any{"type": "string", "maxLength": 40})
+	equal(t, "the parameter the handler has no rules for", doc.parameter("/api/squads/search", "get", "limit")["schema"], map[string]any{
+		"type": "integer", "format": "int64", "default": 20,
+	})
+	equal(t, "the statuses", doc.statuses("/api/squads/search", "get"), []string{"204"})
+	doc.wantWarnings()
+}
+
+// Rules that are chosen when the request arrives can't be read, and the
+// form's own aren't the ones that run, so neither is documented.
+func TestRulesPassedByTheHandlerThatCantBeReadAreAWarning(t *testing.T) {
+	doc := documentOf(t, generator.Config{ExactLengths: true},
+		post("/api/squads/spread", "fixture/handlers/inline.Spread"),
+		get("/api/squads/held", "fixture/handlers/inline.Held"),
+	)
+
+	equal(t, "the body", doc.at("paths", "/api/squads/spread", "post", "requestBody", "content", "application/json", "schema"), map[string]any{
+		"description": "A group of people with seats.",
+		"type":        "object",
+		"properties": map[string]any{
+			"name":  map[string]any{"type": "string"},
+			"seats": map[string]any{"type": "integer", "format": "int64"},
+		},
+	})
+	equal(t, "the parameter whose rules are held in a variable", doc.parameter("/api/squads/held", "get", "owner")["required"], nil)
+	equal(t, "the parameter whose rules are written out", doc.parameter("/api/squads/held", "get", "limit")["schema"], map[string]any{
+		"type": "integer", "format": "int64", "maximum": 100,
+	})
+	doc.wantWarnings(
+		"handlers/inline/inline.go:138: POST /api/squads/spread: the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them",
+		"handlers/inline/inline.go:152: GET /api/squads/held: this field's rules aren't a rule.Field call, so they can't be read",
+	)
+}

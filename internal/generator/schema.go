@@ -855,12 +855,51 @@ func (g *generator) component(t *types.Named, st *types.Struct, m mode, at token
 	if m == request {
 		rules = g.rulesOf(t)
 	}
-	schema := g.apart(func() *spec.Schema { return g.object(st, m, rules, name) })
-	schema.Description = describe(g.docs[t.Obj().Pos()], t.Obj().Name())
-	schema = g.annotate(schema, g.directives[t.Obj().Pos()], g.docs[t.Obj().Pos()], t.Obj().Name())
-	g.schemas.Set(name, schema)
+	g.schemas.Set(name, g.described(t, g.apart(func() *spec.Schema { return g.object(st, m, rules, name) })))
 
 	return spec.Ref(name)
+}
+
+// described gives the schema of a named struct's fields the description
+// and the directives of the type.
+func (g *generator) described(t *types.Named, schema *spec.Schema) *spec.Schema {
+	schema.Description = describe(g.docs[t.Obj().Pos()], t.Obj().Name())
+
+	return g.annotate(schema, g.directives[t.Obj().Pos()], g.docs[t.Obj().Pos()], t.Obj().Name())
+}
+
+// form returns the schema of a request body that is read into t and held
+// to the rules a handler passes. It is written out where it is read, and
+// isn't a component: a named struct's component is the struct by its own
+// rules, which another handler may validate it by. It is nil for a type
+// whose schema isn't its fields with their rules, which is documented as
+// it is anywhere else.
+func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema {
+	t = types.Unalias(t)
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return nil
+	}
+	named, isNamed := t.(*types.Named)
+	if isNamed {
+		// What a directive or the type's own decoding says of it stands,
+		// as it does for a form with a Rules method.
+		if _, declared := g.declaredType(named, request); declared || g.encoded(named, request, at) != nil {
+			return nil
+		}
+	} else if t != st {
+		return nil
+	}
+
+	rules := g.passedRules(t, given)
+	g.shapes++
+	defer func() { g.shapes-- }()
+	schema := g.object(st, request, rules, "")
+	if isNamed {
+		schema = g.described(named, schema)
+	}
+
+	return schema
 }
 
 // ruled reports whether validating a value of t would check anything: t,

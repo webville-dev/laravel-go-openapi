@@ -22,6 +22,10 @@
       "name": "Health"
     },
     {
+      "name": "Inline",
+      "description": "Validates with rules that the handler passes, which Laravel runs in place of the form's own Rules method."
+    },
+    {
       "name": "Ping"
     },
     {
@@ -928,6 +932,354 @@
           }
         }
       }
+    },
+    "/api/squads": {
+      "get": {
+        "operationId": "inline.index",
+        "summary": "Reads a query string by the handler's rules",
+        "tags": [
+          "Inline"
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Ignored when it isn't valid.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "x-lenient": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "A required query parameter is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "inline.store",
+        "summary": "Validates a struct that has no rules of its own",
+        "tags": [
+          "Inline"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Must be at most 120 characters, not counting surrounding whitespace.",
+                    "type": "string",
+                    "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,118}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+                    "minLength": 1
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "lead": {
+                    "$ref": "#/components/schemas/Lead"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/squads/create": {
+      "post": {
+        "operationId": "inline.create",
+        "summary": "Validates a squad by its own rules",
+        "tags": [
+          "Inline"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Squad"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/squads/rename": {
+      "post": {
+        "operationId": "inline.rename",
+        "summary": "Validates a squad by the handler's rules, and not its own",
+        "tags": [
+          "Inline"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "A group of people with seats.",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Must be at most 80 characters, not counting surrounding whitespace.",
+                    "type": "string",
+                    "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,78}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+                    "minLength": 1
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/squads/bagged": {
+      "post": {
+        "operationId": "inline.bagged",
+        "summary": "Validates into a named error bag",
+        "tags": [
+          "Inline"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "code": {
+                    "description": "Must be exactly 6 characters, not counting surrounding whitespace.",
+                    "type": "string",
+                    "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0][\\s\\S]{4,4}[^\\s\\x85\\xA0][\\s\\x85\\xA0]*$",
+                    "minLength": 6
+                  }
+                },
+                "required": [
+                  "reason",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/squads/search": {
+      "get": {
+        "operationId": "inline.search",
+        "summary": "Reads a filter by the handler's rules, and not its own",
+        "tags": [
+          "Inline"
+        ],
+        "parameters": [
+          {
+            "name": "term",
+            "in": "query",
+            "description": "Must be at most 40 characters, not counting surrounding whitespace.\n\nIgnored when it isn't valid.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\s\\x85\\xA0]*[\\s\\S]{0,40}[\\s\\x85\\xA0]*$"
+            },
+            "x-lenient": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Ignored when it isn't valid.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 20
+            },
+            "x-lenient": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/api/squads/spread": {
+      "post": {
+        "operationId": "inline.spread",
+        "summary": "Passes rules that are chosen when the request arrives",
+        "tags": [
+          "Inline"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "A group of people with seats.",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "description": "The request body failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/squads/held": {
+      "get": {
+        "operationId": "inline.held",
+        "summary": "Passes a field's rules in a variable",
+        "tags": [
+          "Inline"
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Ignored when it isn't valid.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100
+            },
+            "x-lenient": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1042,6 +1394,20 @@
           "name"
         ]
       },
+      "Lead": {
+        "description": "Who runs a squad. Its rules are its own wherever it is held.",
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
       "Node": {
         "description": "A node of a tree. encoding/json keeps a field from the shallowest place it finds it, so the embedded Node adds nothing: a Node encodes as its name alone.",
         "type": "object",
@@ -1104,6 +1470,27 @@
             "format": "date"
           }
         }
+      },
+      "Squad": {
+        "description": "A group of people with seats.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Must be at most 50 characters, not counting surrounding whitespace.",
+            "type": "string",
+            "pattern": "^[\\s\\x85\\xA0]*[^\\s\\x85\\xA0](?:[\\s\\S]{0,48}[^\\s\\x85\\xA0])?[\\s\\x85\\xA0]*$",
+            "minLength": 1
+          },
+          "seats": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "name",
+          "seats"
+        ]
       },
       "Status": {
         "description": "Whether a ticket still needs work.",
