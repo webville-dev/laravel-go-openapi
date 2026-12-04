@@ -154,7 +154,7 @@ release/notes:
 		if [ -z "$$notes" ]; then echo "CHANGELOG.md has no section for $(VERSION)" >&2; exit 1; fi; \
 		printf '%s\n' "$$notes"
 
-## release/proxy: wait until proxy.golang.org serves VERSION, as a new user fetches it, and list its module zip
+## release/proxy: wait until proxy.golang.org serves VERSION, as a new user fetches it, list its module zip, and ask pkg.go.dev to show it
 .PHONY: release/proxy
 release/proxy:
 	@test -n "$(VERSION)" || { echo "set VERSION, such as VERSION=v0.2.0" >&2; exit 1; }
@@ -167,6 +167,9 @@ release/proxy:
 				zip=$$(printf '%s' "$$info" | sed -n 's/^[[:space:]]*"Zip": "\(.*\)",$$/\1/p'); \
 				echo "proxy.golang.org serves $(MODULE)@$(VERSION), checked against sum.golang.org:"; \
 				unzip -l "$$zip" | sed 's|$(MODULE)@$(VERSION)/||'; \
+				echo "asking pkg.go.dev to show it now, instead of when it next reads the proxy's index"; \
+				curl -fsS -X POST -o /dev/null "https://pkg.go.dev/fetch/$(MODULE)@$(VERSION)" || \
+					echo "pkg.go.dev didn't take the request; it shows the version once it reads the index" >&2; \
 				exit 0; \
 			fi; \
 		done; \
