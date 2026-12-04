@@ -14,7 +14,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # release/proxy waits five minutes before each of its three asks.
+    timeout-minutes: 25
     env:
       VERSION: ${{ github.ref_name }}
     steps:

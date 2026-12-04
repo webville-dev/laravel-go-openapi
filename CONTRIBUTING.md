@@ -469,9 +469,12 @@ become a warning.
 6. The release workflow then publishes the GitHub release with the
    CHANGELOG section (`make release/notes`), and fetches the version
    through proxy.golang.org as a new user would (`make release/proxy`),
-   which also makes pkg.go.dev show it. Read the module zip it lists:
-   only what should ship. Don't ask the proxy for the version by hand in
-   the first minute after the push: it remembers a miss for a while.
+   and asks pkg.go.dev to show it. Read the module zip it lists: only what
+   should ship. Don't ask the proxy or `sum.golang.org` for the version by
+   hand in the first minutes after the push. Asked too early, they can
+   remember the miss for hours: v0.2.0 waited nine. If the workflow's
+   three asks all miss, run `make release/proxy VERSION=vX.Y.Z
+   PROXY_WAIT=0` once, hours later, instead of asking again soon.
 
 A tag is permanent, and so is the README that pkg.go.dev shows for it. A bad
 release is fixed with a `retract` directive in a higher version. Tags are

@@ -154,14 +154,20 @@ release/notes:
 		if [ -z "$$notes" ]; then echo "CHANGELOG.md has no section for $(VERSION)" >&2; exit 1; fi; \
 		printf '%s\n' "$$notes"
 
+# PROXY_WAIT is how many seconds release/proxy waits before each of its three
+# asks. The proxy can remember a miss for hours, so the first ask waits
+# until the tag has surely reached it, and the next ones are few. Set it to
+# 0 when running release/proxy by hand, later, for a version already out.
+PROXY_WAIT ?= 300
+
 ## release/proxy: wait until proxy.golang.org serves VERSION, as a new user fetches it, list its module zip, and ask pkg.go.dev to show it
 .PHONY: release/proxy
 release/proxy:
 	@test -n "$(VERSION)" || { echo "set VERSION, such as VERSION=v0.2.0" >&2; exit 1; }
 	@cache=$$(mktemp -d) && trap 'rm -rf "$$cache"' EXIT && \
-		for attempt in 1 2 3 4 5 6 7 8 9 10; do \
-			echo "asking proxy.golang.org for $(MODULE)@$(VERSION) in a minute (attempt $$attempt)"; \
-			sleep 60; \
+		for attempt in 1 2 3; do \
+			echo "asking proxy.golang.org for $(MODULE)@$(VERSION) in $(PROXY_WAIT)s (attempt $$attempt of 3)"; \
+			sleep $(PROXY_WAIT); \
 			if info=$$(cd "$$cache" && GOMODCACHE="$$cache/mod" GOFLAGS=-modcacherw GOPROXY=https://proxy.golang.org \
 				go mod download -json $(MODULE)@$(VERSION) 2>/dev/null); then \
 				zip=$$(printf '%s' "$$info" | sed -n 's/^[[:space:]]*"Zip": "\(.*\)",$$/\1/p'); \
@@ -173,4 +179,4 @@ release/proxy:
 				exit 0; \
 			fi; \
 		done; \
-		echo "proxy.golang.org doesn't serve $(MODULE)@$(VERSION) after 10 attempts" >&2; exit 1
+		echo "proxy.golang.org doesn't serve $(MODULE)@$(VERSION) yet. It may remember the miss for hours, so don't keep asking: run make release/proxy VERSION=$(VERSION) PROXY_WAIT=0 again in a few hours." >&2; exit 1
