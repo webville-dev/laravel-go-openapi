@@ -667,42 +667,46 @@ branch.
 
 ## Not supported
 
-- **Closure handlers and closure middleware.** The route is listed with
-  its path and method only; a closure middleware's errors aren't known.
+- **Directives on code that no documented route reaches** are checked for
+  spelling and place, and not for the types they name.
+- **Response headers.**
+- **`auth.Can` and `auth.Allows`.** A denial is their `false`, and the
+  error they return is the policy's own, such as the 404 of a row it looks
+  up: an operation that fails with that error doesn't have its status.
+- **Routes that answer every method** (`route.Any`), which OpenAPI can't
+  express.
 - **A generic handler registered with several types.** The route table
   names `List[Product]` and `List[Order]` alike, as `List[...]`. A handler
   the application uses with one list of types is documented with them.
   With several, each type parameter is documented by its constraint, with
   a warning: register a plain function for each route that calls the
   handler with its types.
+- **Closure handlers and closure middleware.** The route is listed with
+  its path and method only; a closure middleware's errors aren't known.
+- **The web group's routes.** Only JSON routes are documented by default;
+  `Include` can widen that.
+- **More than one application per `Package` value.** Call `openapi.New`
+  once per application, as `bootstrap.Options()` does.
+- **Webhooks.**
+- **Statuses that aren't constants**, and responses chosen through an
+  interface or a function value (declare them with `//openapi:response`).
+- **Conditional rules.** `When(...)` is named in `x-rules`; the schema
+  doesn't change with the condition.
+- **`any`, `map[string]any`, and types with a custom `MarshalJSON`**: an
+  open schema, with a warning, until `//openapi:type` or
+  `//openapi:freeform` says what they are. A slice of `any` has no
+  directive for its items.
 - **Rules built at run time**: a `[]validation.Rule` assembled in a loop, a
   rule held in a variable, a limit that isn't a constant, a list of fields
   spread into `ValidateInto`, `ValidateInInto`, or `QueryInto`, and `In`
   over a list that is built or changed at run time (declare the values
   with `//openapi:type`).
-- **`any`, `map[string]any`, and types with a custom `MarshalJSON`**: an
-  open schema, with a warning, until `//openapi:type` or
-  `//openapi:freeform` says what they are. A slice of `any` has no
-  directive for its items.
-- **Conditional rules.** `When(...)` is named in `x-rules`; the schema
-  doesn't change with the condition.
-- **Statuses that aren't constants**, and responses chosen through an
-  interface or a function value (declare them with `//openapi:response`).
-- **Conditions that aren't constants.** Both branches of an `if` on a
-  request's value are read; `WithStatus` and `WithHeader` are read wherever
-  they are in the function, reachable or not.
 - **Lists changed through an alias**, such as a slice passed to a function
   that writes to it: the generator sees only assignments, appends, and
   addresses taken in the list's own package.
-- **Directives on code that no documented route reaches** are checked for
-  spelling and place, and not for the types they name.
-- **Routes that answer every method** (`route.Any`), which OpenAPI can't
-  express.
-- **Response headers and webhooks.**
-- **The web group's routes.** Only JSON routes are documented by default;
-  `Include` can widen that.
-- **More than one application per `Package` value.** Call `openapi.New`
-  once per application, as `bootstrap.Options()` does.
+- **Conditions that aren't constants.** Both branches of an `if` on a
+  request's value are read; `WithStatus` and `WithHeader` are read wherever
+  they are in the function, reachable or not.
 
 ## How it works
 
