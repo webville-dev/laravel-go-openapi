@@ -2,8 +2,8 @@
 // generator emits, encoded so the same input always produces the same bytes.
 //
 // Each type is one object of the specification, with the fields the
-// generator writes and no others: there is no Callback, Link, or Header,
-// and a document can't be decoded into these types. The objects are
+// generator writes and no others: there is no Callback or Link, and a
+// document can't be decoded into these types. The objects are
 // defined at https://spec.openapis.org/oas/v3.1.0, and [Schema] by JSON
 // Schema 2020-12, at https://json-schema.org/draft/2020-12.
 //
@@ -213,9 +213,25 @@ type RequestBody struct {
 type Response struct {
 	// Description is required by OpenAPI, and is written even when empty.
 	Description string `json:"description"`
+	// Headers holds the response's headers by name. It is nil for a
+	// response that none is known of. Content-Type is never one of them:
+	// OpenAPI reads it from Content.
+	Headers *Map[*Header] `json:"headers,omitempty"`
 	// Content holds the body's schema by media type. It is nil for a
 	// response without a body, such as a 204.
 	Content *Map[*MediaType] `json:"content,omitempty"`
+}
+
+// Header is one header of a response, the Header Object:
+// https://spec.openapis.org/oas/v3.1.0#header-object. Its name is its key
+// in [Response.Headers].
+type Header struct {
+	Description string `json:"description,omitempty"`
+	// Required says that every response of the status has the header. A
+	// false Required is left out.
+	Required bool `json:"required,omitzero"`
+	// Schema is the header's value, read from its text.
+	Schema *Schema `json:"schema,omitempty"`
 }
 
 // MediaType is a body in one media type, the Media Type Object:
