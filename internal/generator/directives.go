@@ -563,22 +563,40 @@ func guardsRoutes(pkg *packages.Package, s *ast.TypeSpec) bool {
 	return guards
 }
 
-// handlerShape reports whether a function has the signature of a handler,
-// or of a middleware.
+// isExactNamed reports whether t itself (not a pointer to it) is the named
+// type pkg.name.
+func isExactNamed(t types.Type, pkg, name string) bool {
+	if t == nil {
+		return false
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkg && named.Obj().Name() == name
+}
+
+// handlerShape reports whether a function has the signature of a handler
+// (func(*web.Request) *web.Response) or of a middleware
+// (func(*web.Request, web.Next) *web.Response).
 func handlerShape(sig *types.Signature) (handler, middleware bool) {
-	if sig.Results().Len() != 1 || sig.Params().Len() == 0 || sig.Variadic() {
+	if sig == nil || sig.Results().Len() != 1 || sig.Params().Len() == 0 || sig.Variadic() {
 		return false, false
 	}
 	result, ok := types.Unalias(sig.Results().At(0).Type()).(*types.Pointer)
-	if !ok || !isNamed(result.Elem(), webPkg, "Response") {
+	if !ok || !isExactNamed(result.Elem(), webPkg, "Response") {
 		return false, false
 	}
 	request, ok := types.Unalias(sig.Params().At(0).Type()).(*types.Pointer)
-	if !ok || !isNamed(request.Elem(), webPkg, "Request") {
+	if !ok || !isExactNamed(request.Elem(), webPkg, "Request") {
 		return false, false
 	}
+	switch sig.Params().Len() {
+	case 1:
+		return true, false
+	case 2:
+		return false, isExactNamed(sig.Params().At(1).Type(), webPkg, "Next")
+	}
 
-	return sig.Params().Len() == 1, sig.Params().Len() == 2
+	return false, false
 }
 
 // A declared is a response that //openapi:response declares.

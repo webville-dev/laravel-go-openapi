@@ -108,11 +108,10 @@ type paging struct {
 	size int64
 }
 
-// frame is one function being walked.
+// frame is one function or function literal being walked.
 type frame struct {
-	// decl is the function, or the one that a literal being walked is
-	// written in.
-	decl funcDecl
+	// body is the function or function literal being walked.
+	body funcBody
 	// args are the caller's arguments for the function's parameters, so a
 	// helper such as respond(value any) documents the value it was given.
 	args map[*types.Var]argument
@@ -176,7 +175,7 @@ type argument struct {
 
 // info returns the type information of the package the function is in,
 // which is the only one that knows the function's expressions.
-func (f *frame) info() *types.Info { return f.decl.pkg.TypesInfo }
+func (f *frame) info() *types.Info { return f.body.pkg.TypesInfo }
 
 // walk reads the body of a function for what it does with the request and
 // which responses it builds, following the application's own functions.
@@ -194,8 +193,24 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 	b.inherited = slices.Concat(outer, set)
 	defer func() { b.inherited = outer }()
 
+	return b.walkBody(decl.body(), status, func(f *frame) {
+		if call != nil {
+			b.bind(f, fn, call, caller)
+		} else {
+			maps.Copy(f.typeArgs, b.typeArgs)
+		}
+	})
+}
+
+// walkBody walks body in a fresh frame, calling init (when non-nil) to
+// populate its arguments and type arguments before collecting locals and
+// walking its statements.
+func (b *builder) walkBody(body funcBody, status int, init func(*frame)) []causes {
+	if body.body == nil {
+		return nil
+	}
 	f := &frame{
-		decl:     decl,
+		body:     body,
 		args:     map[*types.Var]argument{},
 		typeArgs: map[*types.TypeParam]types.Type{},
 		assigned: map[types.Object]ast.Expr{},
@@ -208,20 +223,18 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		used:     map[*ast.CallExpr]bool{},
 		status:   status,
 		mutated:  map[types.Object]bool{},
-		fn:       decl.decl.Type,
+		fn:       body.typ,
 		errs:     state{},
 		results:  map[*ast.CallExpr][]causes{},
 		lits:     map[*ast.FuncLit][]causes{},
 		refined:  map[*ast.CallExpr]bool{},
 	}
-	if call != nil {
-		b.bind(f, fn, call, caller)
-	} else {
-		maps.Copy(f.typeArgs, b.typeArgs)
+	if init != nil {
+		init(f)
 	}
 	f.collect()
 
-	b.stmts(f, decl.decl.Body.List)
+	b.stmts(f, body.body.List)
 	b.unfollowed(f)
 
 	return f.returns
@@ -286,7 +299,7 @@ func (f *frame) collect() {
 		f.assigned[obj] = value
 	}
 
-	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
+	ast.Inspect(f.body.body, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.AssignStmt:
 			for i, name := range node.Lhs {
@@ -330,7 +343,7 @@ func (f *frame) collect() {
 		delete(f.assigned, obj)
 	}
 
-	ast.Inspect(f.decl.decl.Body, func(node ast.Node) bool {
+	ast.Inspect(f.body.body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
 			return true

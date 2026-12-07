@@ -905,7 +905,7 @@ func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema
 
 	rules := g.passedRules(t, given)
 	var fn *types.Func
-	if decl := given.f.decl.decl; decl != nil {
+	if decl := given.f.body.decl; decl != nil {
 		fn, _ = given.f.info().Defs[decl.Name].(*types.Func)
 	}
 	if !isNamed || fn == nil {

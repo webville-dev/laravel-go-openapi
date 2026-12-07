@@ -192,11 +192,11 @@ func (g *generator) passedRules(t types.Type, given *passed) map[*types.Var]*fie
 	} else {
 		info := given.f.info()
 		g.reading = &reading{info: info}
-		if body := given.f.decl.decl.Body; body != nil {
+		if body := given.f.body.body; body != nil {
 			g.reading.locals = onceAssigned(info, body)
 		}
 		for _, arg := range given.call.Args[given.from:] {
-			g.readField(given.f.decl, arg, own)
+			g.readField(info, arg, own)
 		}
 		g.reading = nil
 	}
@@ -271,13 +271,12 @@ func (g *generator) readRules(decl funcDecl, into *typeRules) {
 		return
 	}
 	for _, arg := range call.Args[1:] {
-		g.readField(decl, arg, into)
+		g.readField(info, arg, into)
 	}
 }
 
 // readField reads one rule.Field(&form.Name, rules...).
-func (g *generator) readField(decl funcDecl, expr ast.Expr, into *typeRules) {
-	info := decl.pkg.TypesInfo
+func (g *generator) readField(info *types.Info, expr ast.Expr, into *typeRules) {
 
 	// Label and Invalid are chained onto the Field call.
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)

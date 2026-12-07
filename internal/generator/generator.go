@@ -258,6 +258,20 @@ type funcDecl struct {
 	pkg  *packages.Package
 }
 
+// funcBody is a function or function literal whose body the walk reads,
+// with the package that holds its type information. decl is nil for a
+// function literal.
+type funcBody struct {
+	pkg  *packages.Package
+	decl *ast.FuncDecl
+	typ  *ast.FuncType
+	body *ast.BlockStmt
+}
+
+func (d funcDecl) body() funcBody {
+	return funcBody{pkg: d.pkg, decl: d.decl, typ: d.decl.Type, body: d.decl.Body}
+}
+
 // Generate documents routes, reading the handlers from the source in
 // cfg.Dir. The routes that cfg.Include refuses are left out, and so are a
 // handler hidden with //openapi:hide, a HEAD method, and a route that
@@ -1119,9 +1133,57 @@ func openAPIPath(uri string) (path string, params []string) {
 // name, so the handler is found by the declaring function instead.
 var closure = regexp.MustCompile(`^(\w+)\.func(\d+)`)
 
+// stripTypeArgs removes balanced [...] type argument lists from a runtime
+// symbol name, so that a "/" inside type arguments can't split the package
+// path and a generic factory keeps its trailing closure steps. Unbalanced
+// brackets or empty "[]" are left intact so malformed names don't match.
+func stripTypeArgs(name string) string {
+	if !strings.ContainsAny(name, "[]") {
+		return name
+	}
+	var out strings.Builder
+	depth := 0
+	inside := 0
+	for _, r := range name {
+		switch r {
+		case '[':
+			if depth == 0 {
+				inside = 0
+			} else {
+				inside++
+			}
+			depth++
+		case ']':
+			if depth == 0 {
+				return name
+			}
+			depth--
+			if depth == 0 && inside == 0 {
+				return name
+			}
+			if depth > 0 {
+				inside++
+			}
+		default:
+			if depth == 0 {
+				out.WriteRune(r)
+			} else {
+				inside++
+			}
+		}
+	}
+	if depth != 0 {
+		return name
+	}
+
+	return out.String()
+}
+
 // splitHandler splits a route's handler, such as "app/handlers/posts.Index"
-// or "app/handlers/posts.(*Posts).Index-fm", into its package and the rest.
+// or "app/handlers/posts.(*Posts).Index-fm", into its package and the rest,
+// with balanced type argument lists stripped first.
 func splitHandler(handler string) (pkg, symbol string) {
+	handler = stripTypeArgs(handler)
 	slash := strings.LastIndex(handler, "/")
 	dot := strings.Index(handler[slash+1:], ".")
 	if dot < 0 || strings.ContainsAny(handler, " \t") {
@@ -1136,10 +1198,6 @@ func splitHandler(handler string) (pkg, symbol string) {
 // the position of the function that declares the closure.
 func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, why string) {
 	path, symbol := splitHandler(route.Handler)
-	// The declaration has the name without the type arguments, which the
-	// route table writes as [...]: List[...], Box[...].Show, and
-	// List[...].func1 for a closure in List.
-	symbol = typeArguments.ReplaceAllString(symbol, "")
 	pkg := g.pkgs[path]
 	if m := closure.FindStringSubmatch(symbol); m != nil {
 		if pkg != nil {
@@ -1375,7 +1433,7 @@ func series(items []string) string {
 // the type arguments, and without the parentheses and the star of a
 // pointer receiver, so (*Box[...]).Open is Box.Open.
 func bareSymbol(symbol string) string {
-	return strings.NewReplacer("(", "", ")", "", "*", "").Replace(typeArguments.ReplaceAllString(symbol, ""))
+	return strings.NewReplacer("(", "", ")", "", "*", "").Replace(stripTypeArgs(symbol))
 }
 
 // undocumented records that the operation being built has no summary.
@@ -1413,10 +1471,6 @@ func operationID(pkgPath, symbol string) string {
 
 	return strings.Join(parts, ".")
 }
-
-// typeArguments matches the type arguments in a handler's symbol, which
-// the runtime writes as [...] whatever they are.
-var typeArguments = regexp.MustCompile(`\[[^\]]*\]`)
 
 // tag groups the operation with the others its package handles, and
 // describes the group with the package's doc comment. Routes declared in

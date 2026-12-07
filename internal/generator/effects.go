@@ -96,13 +96,10 @@ func always(defs []*headerDef) []headerUse {
 }
 
 // middlewareName returns a middleware's name without its type arguments,
-// so "go.laravel.com/auth.via[app/models.User]" is "go.laravel.com/auth.via".
+// so "go.laravel.com/auth.via[app/models.User]" is "go.laravel.com/auth.via"
+// and "app/middleware.Require[app/models.User].func1" keeps ".func1".
 func middlewareName(name string) string {
-	if bracket := strings.Index(name, "["); bracket >= 0 {
-		name = name[:bracket]
-	}
-
-	return strings.TrimSuffix(name, "-fm")
+	return strings.TrimSuffix(stripTypeArgs(name), "-fm")
 }
 
 // middleware documents what the route's middleware does before the handler
