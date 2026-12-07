@@ -8,7 +8,7 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
-## Unreleased
+## v0.4.0 — 2026-12-07
 
 - Response headers are documented. A response now has `headers` for what
   the code sets on it: `WithHeader` and `res.Header.Set` or `Add` in a
