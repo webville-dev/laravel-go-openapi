@@ -8,7 +8,7 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
-## Unreleased
+## v0.5.0 — 2026-12-07
 
 - Closure handlers and closure middleware are documented when the
   generator can tell which function literal the route table means,
