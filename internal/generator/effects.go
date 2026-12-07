@@ -70,9 +70,9 @@ type middlewareEffect struct {
 var middlewares = map[string]middlewareEffect{
 	authPkg + ".via":                  {causes: causes{{status: http.StatusUnauthorized}}, scheme: "bearer"},
 	authPkg + ".Authenticate":         {causes: causes{{status: http.StatusUnauthorized}}, scheme: "session"},
-	authPkg + ".RequireVerifiedEmail": {causes: causes{{status: http.StatusUnauthorized}, {http.StatusForbidden, reasonUnverified}}},
+	authPkg + ".RequireVerifiedEmail": {causes: causes{{status: http.StatusUnauthorized}, {status: http.StatusForbidden, reason: reasonUnverified}}},
 	middlewarePkg + ".ValidateSignature": {
-		causes: causes{{http.StatusForbidden, reasonSignature}},
+		causes: causes{{status: http.StatusForbidden, reason: reasonSignature}},
 		signed: true,
 	},
 	// The 429 is a *rate.TooManyAttemptsError, whose Header method gives
@@ -263,7 +263,7 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 	case key == authPkg+".VerifyEmail":
 		b.signed = true
 
-		return last(causes{{status: http.StatusUnauthorized}, {http.StatusForbidden, reasonVerifyLink}}), true
+		return last(causes{{status: http.StatusUnauthorized}, {status: http.StatusForbidden, reason: reasonVerifyLink}}), true
 
 	case key == authPkg+".Authorize" || key == authPkg+".AuthorizeFor":
 		b.implied(http.StatusForbidden)
@@ -275,17 +275,17 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 		// A missing user is nil, nil.
 		return last(f.causesOf(arg(1)).without(notFound)), true
 
-	case key == authPkg+".DenyAsNotFound":
-		b.fail(notFound)
+	case key == authPkg+".Deny" || key == authPkg+".Allow":
+		return last(causes{{status: http.StatusForbidden, denial: true}}), true
 
-		return nil, true
+	case key == authPkg+".DenyAsNotFound":
+		return last(causes{{status: notFound, denial: true}}), true
 
 	case key == authPkg+".DenyWithStatus":
 		if status, ok := f.constInt(arg(0)); ok {
-			b.fail(int(status))
-		} else {
-			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
+			return last(causes{{status: int(status), denial: true}}), true
 		}
+		b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
 
 		return nil, true
 
@@ -307,7 +307,7 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 		// An error that joins others answers as any of them does.
 		var held causes
 		for _, one := range call.Args {
-			if isError(f.info().TypeOf(one)) {
+			if implementsError(f.info().TypeOf(one)) {
 				held = held.with(f.causesOf(one)...)
 			}
 		}
@@ -345,7 +345,7 @@ func (b *builder) wrapped(f *frame, call *ast.CallExpr) causes {
 	format := f.constant(call.Args[0])
 	if format == nil || format.Kind() != constant.String || call.Ellipsis.IsValid() {
 		for _, one := range operands {
-			if isError(f.info().TypeOf(one)) && len(f.causesOf(one)) > 0 {
+			if implementsError(f.info().TypeOf(one)) && len(f.causesOf(one)) > 0 {
 				b.g.warn(call.Pos(), "the format isn't a constant, so the errors it wraps can't be read: the responses they answer with aren't documented")
 				break
 			}
@@ -356,7 +356,7 @@ func (b *builder) wrapped(f *frame, call *ast.CallExpr) causes {
 
 	var held causes
 	for _, i := range wrappedOperands(constant.StringVal(format)) {
-		if i < len(operands) && isError(f.info().TypeOf(operands[i])) {
+		if i < len(operands) && implementsError(f.info().TypeOf(operands[i])) {
 			held = held.with(f.causesOf(operands[i])...)
 		}
 	}

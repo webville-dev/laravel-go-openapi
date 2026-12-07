@@ -1216,12 +1216,8 @@ func (b *builder) streamJSON(f *frame, call *ast.CallExpr) {
 	b.respondWith(f, call, http.StatusOK, "application/json", &spec.Schema{Type: "array", Items: items})
 }
 
-// fail documents an error that the handler answers with itself.
-func (b *builder) fail(status int, reason ...string) {
-	b.failFrom(b.source(), status, reason...)
-}
-
-// failFrom is fail for an answer whose headers are known.
+// failFrom documents an error that the handler answers with itself, with
+// its known headers.
 func (b *builder) failFrom(from source, status int, reason ...string) {
 	out := b.outcome(status, false, from)
 	out.because(status, reason...)

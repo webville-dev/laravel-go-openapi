@@ -316,7 +316,7 @@ err := r.ValidateInto(&form,
 | `web.Events`, `web.StreamEvents` | 200 as `text/event-stream` |
 | A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep, with the arguments it is called with (see below) |
 | `web.Abort(code)`, `web.Abortf`, `web.Errorf`, `web.Error{Status: code}` | That status, with the error schema. A constant message describes the response, with each formatted value as `…` |
-| `auth.Authorize`, `auth.AuthorizeFor` | 403, and whatever the policy it calls answers with. `DenyAsNotFound` is 404, `DenyWithStatus(code)` that status |
+| `auth.Authorize`, `auth.AuthorizeFor` | 403, and whatever the policy returns where that error reaches `web.Fail`: `DenyAsNotFound` is 404, `DenyWithStatus(code)` and `&auth.Denial{Status: code}` that status, `Deny` and `Allow` 403. A denial passed straight to `web.Fail` is documented the same way |
 | `First`, `Sole`, `Find`, `FindMorph`, `auth.Found` | 404, where the error reaches the response (see below) |
 | Validating a body | 422 with the validation error schema |
 | Reading the query | 400, when a parameter is required |
@@ -351,7 +351,10 @@ that made it: through assignments, `fmt.Errorf("...: %w", err)`,
 `db.IsNotFound(err)`, `errors.Is(err, sql.ErrNoRows)`, or `errors.As` for
 `*db.NotFoundError`. An error that `fmt.Errorf` writes with `%v` or `%s`
 is text in the new one and not wrapped by it, so it carries no 404; only
-the operand of a `%w` does.
+the operand of a `%w` does. Denials (`auth.Deny`, `auth.Allow`,
+`auth.DenyAsNotFound`, `auth.DenyWithStatus`, and `&auth.Denial{Status: code}`)
+are followed the same way, and documented only where their error reaches
+`web.Fail`, while `db.IsNotFound` drops only a missing row's 404.
 
 ### Response headers
 

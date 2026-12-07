@@ -8,6 +8,18 @@ A change to the generated document, for the same application, counts as a
 change here too: an application that runs `openapi:generate --check` in CI
 sees it as a stale document after an upgrade.
 
+## Unreleased
+
+- Authorization denials (`auth.Deny`, `auth.Allow`, `auth.DenyAsNotFound`,
+  `auth.DenyWithStatus`, and `&auth.Denial{Status: code}` with a constant
+  status) now travel on the error value instead of being recorded where
+  they are written, and are documented only where that error reaches
+  `web.Fail`. An `auth.Authorize` or `auth.AuthorizeFor` whose error isn't
+  passed to `web.Fail` (such as one that calls `web.Abort(403)` instead)
+  no longer documents the policy's denial statuses, so
+  `openapi:generate --check` may report its committed document as out of
+  date until it is generated again.
+
 ## v0.4.0 — 2026-12-07
 
 - Response headers are documented. A response now has `headers` for what

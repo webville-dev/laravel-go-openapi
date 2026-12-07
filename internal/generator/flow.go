@@ -16,6 +16,8 @@ type cause struct {
 	// reason is a sentence for the response's description. Empty is the
 	// usual reason for the status, from descriptions.
 	reason string
+	// denial marks an *auth.Denial.
+	denial bool
 }
 
 // causes are the statuses an error value may answer with. An error from
@@ -36,14 +38,14 @@ func (c causes) with(more ...cause) causes {
 	return out
 }
 
-// without returns the causes that aren't of status.
+// without returns the causes that aren't a non-denial of status.
 func (c causes) without(status int) causes {
-	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.status == status })
+	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.status == status && !one.denial })
 }
 
-// only returns the causes of status.
+// only returns the non-denial causes of status.
 func (c causes) only(status int) causes {
-	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.status != status })
+	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.status != status || one.denial })
 }
 
 // state is what each error variable may hold where the walk has got to.
@@ -445,9 +447,19 @@ func (f *frame) causesOf(expr ast.Expr) causes {
 				return arg.in.causesOf(arg.expr)
 			}
 		}
+		// A local that holds a policy or a concrete denial isn't tracked
+		// in errs, which holds error variables only.
+		if obj != nil && !isError(obj.Type()) {
+			if value, ok := f.assigned[obj]; ok {
+				return f.causesOf(value)
+			}
+		}
 	case *ast.CallExpr:
 		if results := f.results[e]; len(results) > 0 {
 			return results[len(results)-1]
+		}
+		if f.info().Types[e.Fun].IsType() && len(e.Args) == 1 {
+			return f.causesOf(e.Args[0])
 		}
 	case *ast.FuncLit:
 		// A function that is handed on answers with what it returns once
@@ -455,10 +467,44 @@ func (f *frame) causesOf(expr ast.Expr) causes {
 		if results := f.lits[e]; len(results) > 0 {
 			return results[len(results)-1]
 		}
+	case *ast.UnaryExpr:
+		if e.Op == token.AND {
+			if status, ok := f.denialStatus(e.X); ok {
+				return causes{{status: status, denial: true}}
+			}
+		}
 	}
 
 	return nil
 }
+
+// denialStatus returns the constant HTTP status of an auth.Denial literal.
+func (f *frame) denialStatus(expr ast.Expr) (int, bool) {
+	lit, ok := ast.Unparen(expr).(*ast.CompositeLit)
+	if !ok || !isNamed(f.info().TypeOf(lit), authPkg, "Denial") {
+		return 0, false
+	}
+	for i, element := range lit.Elts {
+		switch element := element.(type) {
+		case *ast.KeyValueExpr:
+			if name, ok := element.Key.(*ast.Ident); ok && name.Name == "Status" {
+				status, known := f.constInt(element.Value)
+
+				return int(status), known && status > 0
+			}
+		default:
+			if i == 0 {
+				status, known := f.constInt(element)
+
+				return int(status), known && status > 0
+			}
+		}
+	}
+
+	return 0, false
+}
+
+var errorInterface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
 // isError reports whether t is the error interface itself. A concrete
 // type that implements error isn't: only values declared as error are
@@ -466,6 +512,12 @@ func (f *frame) causesOf(expr ast.Expr) causes {
 // none.
 func isError(t types.Type) bool {
 	return t != nil && types.Identical(t, types.Universe.Lookup("error").Type())
+}
+
+// implementsError reports whether t is error or a concrete type that
+// implements it, such as *auth.Denial.
+func implementsError(t types.Type) bool {
+	return t != nil && types.Implements(t, errorInterface)
 }
 
 // A fact is what a condition says of an error variable: that it is, or
