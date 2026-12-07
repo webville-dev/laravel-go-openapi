@@ -307,6 +307,7 @@ err := r.ValidateInto(&form,
 | `web.JSON(v)` | 200 with v's schema. A map written out in the handler with constant keys, such as `map[string]string{"message": "Sent."}` or `map[string]any{"data": posts}`, is an object with those properties, all required |
 | `web.Created(v)`, `web.NoContent()` | 201, 204 |
 | `.WithStatus(code)` | That status |
+| `.WithHeader(name, value)` | That header, on the response's status (see [Response headers](#response-headers)) |
 | `web.Text`, `web.HTML`, `web.Redirect` | Their content types and statuses |
 | `web.File`, `web.Download`, `web.DiskFile`, `web.DiskDownload` | 200 with a binary body, and the 404 of a file that isn't there. The content type is that of a constant file name's extension, else `application/octet-stream`: client generators read that as bytes of any kind, and some drop a `*/*` response |
 | `web.Attachment`, `web.StreamDownload` | 200 with a binary body, typed the same way |
@@ -352,6 +353,68 @@ that made it: through assignments, `fmt.Errorf("...: %w", err)`,
 is text in the new one and not wrapped by it, so it carries no 404; only
 the operand of a `%w` does.
 
+### Response headers
+
+| Code | Document |
+| --- | --- |
+| `.WithHeader(name, value)` chained onto the call that builds the response: `web.JSON(v)`, `web.NoContent()`, `web.Abort(code)`, a helper of the application | The header on that response's status, as a string |
+| `res.WithHeader(...)`, `res.Header.Set(...)`, `res.Header.Add(...)` on a response held in a variable | The same, and never required |
+| `web.Fail(err).WithHeader(...)` | The header on each status the error is known to answer with, such as the 404 of a missing row |
+| `&web.Error{Status: code, Header: http.Header{"Retry-After": {"120"}}}` | The headers on that status |
+| `web.Redirect`, `web.RedirectRoute`, `web.Back` | `Location`, a `uri-reference`: Laravel sends a path such as `/login` as it was given |
+| `web.Download`, `web.DiskFile`, `web.DiskDownload`, `web.Attachment`, `web.StreamDownload` | `Content-Disposition` on the 200, and not on the 404 of a file that isn't there. `web.File` sets none |
+| `middleware.Throttle`, and a middleware of the application | See [Middleware](#middleware) |
+
+```go
+return web.JSON(ticket).WithStatus(http.StatusAccepted).WithHeader("X-Queue", "default")
+```
+
+```json
+"202": {
+  "description": "Accepted",
+  "headers": {
+    "X-Queue": { "required": true, "schema": { "type": "string", "examples": ["default"] } }
+  },
+  "content": { … }
+}
+```
+
+**A header is `required` only where the code proves it.** Every way the
+operation answers the status has to set the header for sure: Laravel sets
+it, or `WithHeader` is chained onto the call that builds the response with
+no variable in between. A header that a statement sets on a variable is
+documented without `required`, because the generator doesn't follow which
+statements run. So is a header that only one of two responses of the
+status has, and one that a directive declares.
+
+**A value is an example, and the type is a string.** A constant value is
+listed in the schema's `examples`, sorted, and never as a `const` or an
+`enum`: another statement may set another value. A header the application
+sets is a string whatever its value looks like, since a `Retry-After` may
+be a number of seconds or a date. `//openapi:header` gives it a type. The
+headers Laravel sets itself have the types Laravel gives them.
+
+**A name is matched without regard to case.** `x-queue` and `X-Queue` are
+one header, written as the code spells it. Laravel's own are written as
+its documentation spells them, such as `X-RateLimit-Limit`, which Go
+sends as `X-Ratelimit-Limit`.
+
+**These are left out:** `Content-Type`, which is the response's media
+type; cookies, set by `WithCookie`, `WithoutCookie`, or a `Set-Cookie`
+header; and what Laravel adds to every response or for its own purposes,
+such as `X-Request-Id`, `Content-Length`, and the headers of
+`SecurityHeaders`, `CacheHeaders`, and CORS. A `Cache-Control` or `ETag`
+that the application sets with `WithHeader` is documented like any other.
+
+A header that can't be read is a warning that names `//openapi:header`:
+one whose name isn't a constant, one set on a response the generator
+can't follow back to the call that builds it (after
+`res = res.WithHeader(...)`, or in a helper that is handed the response),
+one on a response whose status isn't a constant or on an error whose
+status isn't known, and the `Header` of a `web.Error` that isn't written
+out as a literal. A header never adds a response: it is documented on a
+status the operation is known to answer with.
+
 ### Middleware
 
 | Middleware | Document |
@@ -360,13 +423,21 @@ the operand of a `%w` does.
 | `auth.Authenticate` | 401 and a session cookie security scheme |
 | `auth.RequireVerifiedEmail` | 401 and 403 |
 | `middleware.ValidateSignature` | 403, and the `signature` and `expires` parameters |
-| `middleware.Throttle` | 429 |
-| A middleware of the application: a type with a `Handle` method, or a function | The errors its body answers with, read as a handler's is. What it passes on from `next` is the handler's |
+| `middleware.Throttle` | 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Every response it passes on has `X-RateLimit-Limit` and `X-RateLimit-Remaining` |
+| A middleware of the application: a type with a `Handle` method, or a function | The errors its body answers with, read as a handler's is. What it passes on from `next` is the handler's, with the headers it sets on it: `next(r).WithHeader(...)`, or `res := next(r)` and then `res.Header.Set(...)` |
 
 A middleware built by a closure can't be read, and is a warning.
 `//openapi:response` on a middleware documents what it answers on every
-route behind it. A middleware type takes it on the type, not on its
-`Handle` method, where it is a warning.
+route behind it, and `//openapi:header` the headers it sets. A middleware
+type takes them on the type, not on its `Handle` method, where they are a
+warning.
+
+**A middleware's header is on the responses it passes on, and not on its
+own.** Those are the responses of the handler and of the middleware after
+it in the route's list, their errors included. A 403 that the middleware
+answers itself doesn't have the header, and neither does the 401 of a
+middleware before it. A status that both the middleware and the handler
+answer has the header without `required`.
 
 ### Query parameters
 
@@ -527,6 +598,7 @@ type Activity struct {
 //
 //openapi:response 200 text/csv "The orders, a row each."
 //openapi:response 402 "The plan doesn't include exports."
+//openapi:header 200 X-Row-Count int "How many orders the file has."
 func Export(r *web.Request) *web.Response { return exporter(r) }
 ```
 
@@ -545,6 +617,7 @@ Three rules decide what a directive does:
 | `//openapi:description <text>` | Handler, type, field | The description, in place of the doc comment's. Repeat it for more lines; an empty one is a paragraph break |
 | `//openapi:tag <name>` | Handler, package | On a handler, its tags, in place of its package's; repeat for several. On a package clause, renames the package's tag, which keeps the package's doc comment as its description |
 | `//openapi:response <status> [<body>] ["<description>"]` | Handler, middleware | A response the walk didn't find, the body of one it found open, or the description of one it found. Repeatable |
+| `//openapi:header <status> <Name> [<type>] ["<description>"]` | Handler, middleware | A header of that response, or of every response when the status is `*`. Repeatable |
 | `//openapi:type <members>` | Field, type | What an open value holds, or the values a string or number takes |
 | `//openapi:freeform` | Field, type | An open value is meant to be open: `{}` for `any`, an object with any properties for a map of `any`. No warning |
 | `//openapi:example <value>` | Field, type | An example, as JSON; for a string, the text itself will do. Repeatable |
@@ -565,6 +638,26 @@ A Go type is read as the file reads it, so `responses.Task` needs the file
 to import `responses`. To name a type of a package the file doesn't import,
 without adding an import for a comment's sake, give the import path:
 `"app/support/responses".Task`, or `[]"app/support/responses".Task`.
+
+### Headers
+
+```
+//openapi:header 200 X-Total-Count int "How many tasks there are."
+//openapi:header 429 Retry-After
+//openapi:header * X-Request-Cost float64
+```
+
+- **The status** is a response the operation has, from the code or from
+  `//openapi:response`: a header doesn't add one. `*` on a handler is
+  every response the handler answers with. On a middleware, a status is
+  the middleware's own response, and `*` is every response it passes on.
+- **The type** is a Go type, and a string when left out: a string, a
+  number, a bool, `time.Time`, or a named type of one of those, such as
+  an enum, which is a `$ref` to its component.
+- **A header the code already shows** takes the directive's description,
+  and its type when the code shows a string. A header Laravel sets keeps
+  Laravel's type. A directive that adds neither is redundant.
+- A declared header is never `required`.
 
 ### Types and values
 
@@ -625,18 +718,20 @@ Each of these is a warning, with the directive's file and line, and fails
 | A space after the slashes | `// openapi:tag Tasks` is an ordinary comment, and ends up in the description |
 | Detached | A blank line between the directive and its declaration, or a directive inside a function body |
 | In the wrong place | `//openapi:summary` on a type; `//openapi:hide` on a field; a handler's directive on a function that can't be a handler |
-| Malformed | A missing or extra argument, a status that isn't one, a body on a 204, a type that can't be found, text that isn't JSON |
-| Given twice | A second `//openapi:summary`, `type`, `freeform`, `deprecated`, or `hide` |
-| Redundant | `//openapi:response 422` on a handler that validates; `//openapi:freeform` on a `string`; values that the rules already list; a summary equal to the doc comment's |
-| Contradicting the code | `//openapi:response 200 Other` where the handler returns a `Task`; `//openapi:type` on a typed field; values the rules don't allow; an example of the wrong type |
+| Malformed | A missing or extra argument, a status that isn't one, a body on a 204, a type that can't be found, a header's name that isn't one or its type that isn't a single value, `//openapi:header` for `Content-Type`, text that isn't JSON |
+| Given twice | A second `//openapi:summary`, `type`, `freeform`, `deprecated`, or `hide`; one header declared twice for a status |
+| Names a response that isn't there | `//openapi:header 404 X-Reason` on an operation with no 404 |
+| Redundant | `//openapi:response 422` on a handler that validates; `//openapi:header 200 X-Queue` on a handler that sets it; `//openapi:freeform` on a `string`; values that the rules already list; a summary equal to the doc comment's |
+| Contradicting the code | `//openapi:response 200 Other` where the handler returns a `Task`; `//openapi:header 302 Location int`; `//openapi:type` on a typed field; values the rules don't allow; an example of the wrong type |
 
 A redundant directive is reported because it will go stale: the code can
 change and the comment won't. Where a directive contradicts the code, the
 code's version is kept.
 
 A directive is checked where it is written. Its spelling and place, the
-types that `//openapi:type` and `//openapi:response` name, and a declared
-response's status and body are checked on every handler, middleware and
+types that `//openapi:type`, `//openapi:response` and `//openapi:header`
+name, a declared response's status and body, and a declared header's
+status and name are checked on every handler, middleware and
 type the generator reads, whether or not a documented route reaches it: a
 hidden handler, a handler on a web route, a middleware that no route runs,
 a type that no body holds. So is a handler's `//openapi:summary` or
@@ -669,6 +764,7 @@ route and position:
 routes/api.go:10: GET /api/ping: the handler is a closure, which the route table can't name: declare it as a function to document its request and responses
 models/models.go:50: GET /api/tickets: map[string]any holds values of any type: its schema is an object with any properties. Use a struct to document them
 handlers/tickets/forms.go:156: PUT /api/tickets/{ticket}/name: the rules of Name are a list built when the request arrives, so they can't be read
+handlers/tickets/tickets.go:88: POST /api/tickets: the header "X-Queue" is set on a response that can't be followed back to the call that builds it, so it isn't documented: declare it with //openapi:header
 handlers/tasks/tasks.go:43: //openapi:sumary isn't a directive: did you mean //openapi:summary?
 ```
 
@@ -678,7 +774,19 @@ branch.
 
 ## Not supported
 
-- **Response headers.**
+- **Cookies.** `WithCookie`, `WithoutCookie`, and a `Set-Cookie` header
+  aren't documented.
+- **Headers that Laravel adds to every response**: those of
+  `middleware.CacheHeaders`, `middleware.SecurityHeaders`, and CORS, and
+  `X-Request-Id`.
+- **The headers of an error type of the application's own**, from its
+  `Header() http.Header` method, and the 429 and rate-limit headers of
+  `rate.Attempt` called in a handler: declare them with
+  `//openapi:response` and `//openapi:header`.
+- **A header set through a reassigned response**, as in
+  `res = res.WithHeader(...)`, or on a response handed to a helper. It is
+  a warning: chain `WithHeader` onto the call that builds the response,
+  or declare the header with `//openapi:header`.
 - **`auth.Can` and `auth.Allows`.** A denial is their `false`, and the
   error they return is the policy's own, such as the 404 of a row it looks
   up: an operation that fails with that error doesn't have its status.
@@ -715,7 +823,9 @@ branch.
   addresses taken in the list's own package.
 - **Conditions that aren't constants.** Both branches of an `if` on a
   request's value are read; `WithStatus` and `WithHeader` are read wherever
-  they are in the function, reachable or not.
+  they are in the function, reachable or not. A header that such a
+  statement sets on a response held in a variable is documented as
+  optional.
 
 ## How it works
 

@@ -11,6 +11,29 @@ handlers/misuse/misuse.go:49: POST /api/things: the value is of type any, so its
 handlers/misuse/misuse.go:51: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
 handlers/misuse/misuse.go:53: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
 handlers/misuse/misuse.go:57: POST /api/things: the value is of type any, so its JSON depends on the value: its schema accepts any value. Use a struct to document it
+handlers/misuse/headers.go:7: //openapi:header needs a status first, such as 200, or * for every response: "ok" isn't one
+handlers/misuse/headers.go:8: //openapi:header needs a status first, such as 200, or * for every response: "99" isn't one
+handlers/misuse/headers.go:9: //openapi:header 200 needs the header's name after the status, such as X-Total-Count
+handlers/misuse/headers.go:10: //openapi:header 200 X(Name) names the header X(Name), which isn't a header's name: a name is letters, digits and hyphens, such as X-Total-Count
+handlers/misuse/headers.go:11: //openapi:header 200 Content-Type: Content-Type is the body's media type: give it in //openapi:response
+handlers/misuse/headers.go:12: //openapi:header names Nope, which isn't a type this file can see
+handlers/misuse/headers.go:13: //openapi:header names Wide, which isn't a type a header's value can have: the types are a string, a number, a bool, time.Time, or a named type of one of those
+handlers/misuse/headers.go:14: //openapi:header names []string, which isn't a type a header's value can have: the types are a string, a number, a bool, time.Time, or a named type of one of those
+handlers/misuse/headers.go:15: //openapi:header 200 X-Words int and more has "int and more" after the header's name: a type is one word, and a description is in quotes
+handlers/misuse/headers.go:17: //openapi:header 200 x-twice is given twice: the first is used
+handlers/misuse/headers.go:18: //openapi:header 404 X-Gone names a response that the operation doesn't have: declare it first, with //openapi:response 404
+handlers/misuse/headers.go:19: //openapi:header 200 X-Shown restates what the code shows: remove it
+handlers/misuse/headers.go:20: //openapi:header 200 X-Plain string restates what the code shows: remove it
+handlers/misuse/headers.go:21: //openapi:header 302 Location int says the header is int, but Laravel sends it as string: the code's type is kept
+handlers/misuse/headers.go:33: //openapi:header needs a status first, such as 200, or * for every response: "ok" isn't one
+handlers/misuse/headers.go:34: //openapi:header 200 needs the header's name after the status, such as X-Total-Count
+handlers/misuse/headers.go:35: //openapi:header 200 X(Name) names the header X(Name), which isn't a header's name: a name is letters, digits and hyphens, such as X-Total-Count
+handlers/misuse/headers.go:36: //openapi:header 200 Content-Type: Content-Type is the body's media type: give it in //openapi:response
+handlers/misuse/headers.go:37: //openapi:header names Nope, which isn't a type this file can see
+handlers/misuse/headers.go:38: //openapi:header names Wide, which isn't a type a header's value can have: the types are a string, a number, a bool, time.Time, or a named type of one of those
+handlers/misuse/headers.go:39: //openapi:header 200 X-Words int and more has "int and more" after the header's name: a type is one word, and a description is in quotes
+handlers/misuse/headers.go:41: //openapi:header 200 X-Twice is given twice: the first is used
+handlers/misuse/headers.go:49: stamp can't be a route's handler, so //openapi:header has no effect: a handler is a func(*web.Request) *web.Response
 handlers/misuse/misuse.go:10: //openapi:hide applies to a handler or a package, not to a group of declarations
 handlers/misuse/misuse.go:15: //openapi:summary applies to a handler, not to a type
 handlers/misuse/misuse.go:17: //openapi:freeform restates what the code shows: Name is string, whose JSON the generator reads. Remove it
@@ -48,7 +71,7 @@ handlers/misuse/misuse.go:104: //openapi:response 200 @error: @error is Laravel'
 handlers/misuse/misuse.go:105: //openapi:response has the body @missing: the bodies are @error, @empty, a media type such as text/csv, or a Go type
 handlers/misuse/misuse.go:106: //openapi:response names Nope, which isn't a type this file can see
 handlers/misuse/misuse.go:107: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type
-handlers/misuse/misuse.go:108: //openapi:nonsense isn't a directive: the directives are deprecated, description, example, freeform, hide, response, summary, tag, type
+handlers/misuse/misuse.go:108: //openapi:nonsense isn't a directive: the directives are deprecated, description, example, freeform, header, hide, response, summary, tag, type
 handlers/misuse/misuse.go:124: "// openapi:tag Things" is an ordinary comment, and shows up in the description: write //openapi:tag Things
 handlers/misuse/misuse.go:126: //openapi:summary Shows a thing restates the doc comment's first sentence: remove it
 handlers/misuse/misuse.go:127: //openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them
@@ -74,9 +97,14 @@ handlers/misuse/unreached.go:56: //openapi:type Nope: it names Nope, which isn't
 handlers/misuse/unreached.go:63: //openapi:type Nope | Other: it names Nope, which isn't a type this file can see
 handlers/misuse/unreached.go:70: //openapi:summary Shows a retired thing restates the doc comment's first sentence: remove it
 handlers/misuse/unreached.go:71: //openapi:deprecated restates the doc comment's Deprecated: paragraph: remove one of them
+middleware/headers.go:7: //openapi:header 401 X-Why names a response that the middleware doesn't answer with: declare it first, with //openapi:response 401
+middleware/headers.go:18: Sealed.Handle is a method, so //openapi:header has no effect: declare the middleware's headers on its type, Sealed
+middleware/headers.go:25: Loose can't be a route's middleware, so //openapi:header has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method
+middleware/headers.go:30: //openapi:header names Nope, which isn't a type this file can see
+middleware/headers.go:31: //openapi:header needs a status first, such as 200, or * for every response: "teapot" isn't one
 middleware/methods.go:10: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall
 middleware/methods.go:11: Paywall.Handle is a method, so //openapi:response has no effect: declare the middleware's responses on its type, Paywall
-middleware/middleware.go:8: Gate is a middleware, which takes //openapi:response alone: //openapi:summary has no effect
+middleware/middleware.go:8: Gate is a middleware, which takes //openapi:response and //openapi:header alone: //openapi:summary has no effect
 middleware/middleware.go:16: Unused can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method
 middleware/unused.go:7: //openapi:response names Nope, which isn't a type this file can see
 middleware/unused.go:8: //openapi:response names models.User, but this file doesn't import models: import it, or name the type with its package's path, as "import/path".Type

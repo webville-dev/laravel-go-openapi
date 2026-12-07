@@ -86,6 +86,7 @@ var directiveSpecs = map[string]directiveSpec{
 	"description": {sites: []site{onFunc, onType, onField}, where: "a handler, a type, or a field", repeats: true},
 	"tag":         {sites: []site{onFunc, onPackage}, where: "a handler or a package", repeats: true, args: 1},
 	"response":    {sites: []site{onFunc, onType}, where: "a handler or a middleware", repeats: true, args: 1},
+	"header":      {sites: []site{onFunc, onType}, where: "a handler or a middleware", repeats: true, args: 1},
 	"type":        {sites: []site{onType, onField}, where: "a type or a field", args: 1},
 	"freeform":    {sites: []site{onType, onField}, where: "a type or a field", args: -1},
 	"example":     {sites: []site{onType, onField}, where: "a type or a field", repeats: true, args: 1},
@@ -260,6 +261,7 @@ var needs = map[string]string{
 	"summary":  "the summary",
 	"tag":      "the tag's name",
 	"response": "a status first, such as 403",
+	"header":   "a status or * first, and then the header's name, such as 200 X-Total-Count",
 	"type":     "the types or values, such as TaskSubject | CommentSubject | nil",
 	"example":  "the example, as JSON",
 }
@@ -354,6 +356,10 @@ func deprecation(list []*directive, doc, description string) (string, bool) {
 	return description, deprecated
 }
 
+// guarding are the directives that a middleware takes, with what each
+// declares.
+var guarding = map[string]string{"response": "responses", "header": "headers"}
+
 // checkHandlers reports the directives that only a handler or a middleware
 // can carry, on a function or type that can't be one. It goes by the
 // signature and not by the route table, which may leave a handler out
@@ -373,11 +379,11 @@ func (g *generator) checkHandlers() {
 					for _, d := range list {
 						switch {
 						case handles:
-						case guards && d.name == "response" && owner != "":
-							g.diagnose(d.pos, fmt.Sprintf("%s.%s is a method, so //openapi:response has no effect: declare the middleware's responses on its type, %s", owner, decl.Name.Name, owner))
-						case guards && d.name == "response":
+						case guards && guarding[d.name] != "" && owner != "":
+							g.diagnose(d.pos, fmt.Sprintf("%s.%s is a method, so //openapi:%s has no effect: declare the middleware's %s on its type, %s", owner, decl.Name.Name, d.name, guarding[d.name], owner))
+						case guards && guarding[d.name] != "":
 						case guards:
-							g.diagnose(d.pos, fmt.Sprintf("%s is a middleware, which takes //openapi:response alone: //openapi:%s has no effect", decl.Name.Name, d.name))
+							g.diagnose(d.pos, fmt.Sprintf("%s is a middleware, which takes //openapi:response and //openapi:header alone: //openapi:%s has no effect", decl.Name.Name, d.name))
 						default:
 							g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's handler, so //openapi:%s has no effect: a handler is a func(*web.Request) *web.Response", decl.Name.Name, d.name))
 						}
@@ -388,15 +394,13 @@ func (g *generator) checkHandlers() {
 						if !ok {
 							continue
 						}
-						responses := named(g.directives[s.Name.Pos()], "response")
-						if len(responses) == 0 {
-							continue
-						}
 						if guardsRoutes(pkg, s) {
 							continue
 						}
-						for _, d := range responses {
-							g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's middleware, so //openapi:response has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method", s.Name.Name))
+						for _, d := range g.directives[s.Name.Pos()] {
+							if guarding[d.name] != "" {
+								g.diagnose(d.pos, fmt.Sprintf("%s can't be a route's middleware, so //openapi:%s has no effect: a middleware has a Handle(*web.Request, web.Next) *web.Response method", s.Name.Name, d.name))
+							}
 						}
 					}
 				}
@@ -405,10 +409,11 @@ func (g *generator) checkHandlers() {
 	}
 }
 
-// checkDirectives reports the //openapi:response and //openapi:type
-// directives that are wrong in themselves, wherever they are written: a
-// status that isn't one, a body the status can't have, a union that can't
-// be read, a type that the file can't see. The routes report the same as
+// checkDirectives reports the //openapi:response, //openapi:header and
+// //openapi:type directives that are wrong in themselves, wherever they
+// are written: a status that isn't one, a body the status can't have, a
+// header's name that isn't one, a union that can't be read, a type that
+// the file can't see. The routes report the same as
 // they are read, in the same words, which diagnose keeps to one report.
 // So a directive is checked on what no route reaches too: a handler that
 // is hidden or on no documented route, a middleware that none runs, a type
@@ -420,10 +425,16 @@ func (g *generator) checkHandlers() {
 // answer with, takes the code's own schemas, and is still reported only
 // where a route reaches it.
 func (g *generator) checkDirectives() {
-	// responses checks the responses a handler or a middleware declares.
+	// responses checks the responses and the headers that a handler or a
+	// middleware declares.
 	responses := func(key token.Pos) {
 		for _, r := range g.declaredResponses(g.directives[key]) {
 			g.bodyType(r)
+		}
+		for _, h := range g.declaredHeaders(g.directives[key]) {
+			if h.typ != "" {
+				g.headerType(h)
+			}
 		}
 	}
 	// union checks the union that a type or a field, named what,
@@ -824,12 +835,11 @@ func (b *builder) declare(list []declared) {
 
 		out := b.status[r.status]
 		if out == nil {
-			out = &outcome{content: map[string][]*spec.Schema{}}
+			out = b.outcome(r.status, false, b.source())
 			if media != "" {
 				out.content[media] = []*spec.Schema{schema}
 			}
 			out.reasons = nonEmpty([]string{r.description})
-			b.status[r.status] = out
 
 			continue
 		}

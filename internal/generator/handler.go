@@ -64,6 +64,19 @@ type builder struct {
 	signed bool
 	// declared are the responses that the handler's directives declare.
 	declared []declared
+
+	// layer is whose code is being walked: the index of a middleware in
+	// the route's list, or the length of the list for the handler.
+	layer int
+	// inherited are the headers that the callers of the function being
+	// walked chained onto its result: every response it builds has them.
+	inherited []headerUse
+	// passing are the headers that each middleware sets on the response
+	// of next, by its layer, for each call of next that the walk reached.
+	passing map[int][][]headerUse
+	// declaredHeaders are the headers that the directives of the
+	// middleware and the handler declare.
+	declaredHeaders []placedHeader
 }
 
 // outcome is the responses of one status.
@@ -75,6 +88,9 @@ type outcome struct {
 	// implied marks an error that the framework answers with, which an
 	// explicit response of the same status replaces.
 	implied bool
+	// sources are the answers of the status, one for each response or
+	// error that the walk found, with the headers each has.
+	sources []source
 }
 
 // paging is a handler's call of r.Page or r.PageNamed. Whether it reads
@@ -113,6 +129,19 @@ type frame struct {
 	// media are the content types that WithHeader gives responses, by the
 	// call that builds the response.
 	media map[*ast.CallExpr]string
+	// headers are the other headers set on responses, by the call that
+	// builds the response, and bases those calls in the order of the
+	// source. lost are the headers set on a response whose call can't be
+	// found.
+	headers map[*ast.CallExpr][]headerWrite
+	bases   []*ast.CallExpr
+	lost    []headerWrite
+	// runtime are the responses given a status that isn't a constant, by
+	// the call that builds the response.
+	runtime map[*ast.CallExpr]bool
+	// seen are the calls the walk reached, and used those among them
+	// that it read a response from.
+	seen, used map[*ast.CallExpr]bool
 	// status replaces the success status of every response the function
 	// builds, when the caller chained WithStatus onto the call.
 	status int
@@ -150,13 +179,19 @@ func (f *frame) info() *types.Info { return f.decl.pkg.TypesInfo }
 
 // walk reads the body of a function for what it does with the request and
 // which responses it builds, following the application's own functions.
-func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status int) []causes {
+func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status int, set ...headerUse) []causes {
 	fn, _ := decl.pkg.TypesInfo.Defs[decl.decl.Name].(*types.Func)
 	if fn == nil || slices.Contains(b.following, fn) || len(b.following) >= maxDepth {
 		return nil
 	}
 	b.following = append(b.following, fn)
 	defer func() { b.following = b.following[:len(b.following)-1] }()
+
+	// What the caller chained onto the call is on every response that
+	// the function builds, and on those of the functions it calls.
+	outer := b.inherited
+	b.inherited = slices.Concat(outer, set)
+	defer func() { b.inherited = outer }()
 
 	f := &frame{
 		decl:     decl,
@@ -166,6 +201,10 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		initial:  map[types.Object]ast.Expr{},
 		statuses: map[*ast.CallExpr]int{},
 		media:    map[*ast.CallExpr]string{},
+		headers:  map[*ast.CallExpr][]headerWrite{},
+		runtime:  map[*ast.CallExpr]bool{},
+		seen:     map[*ast.CallExpr]bool{},
+		used:     map[*ast.CallExpr]bool{},
 		status:   status,
 		mutated:  map[types.Object]bool{},
 		fn:       decl.decl.Type,
@@ -182,6 +221,7 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 	f.collect()
 
 	b.stmts(f, decl.decl.Body.List)
+	b.unfollowed(f)
 
 	return f.returns
 }
@@ -298,24 +338,29 @@ func (f *frame) collect() {
 		if fn == nil {
 			return true
 		}
-		if funcKey(fn) == webPkg+".Response.WithHeader" && len(call.Args) == 2 {
-			name, _ := constString(f.info(), call.Args[0])
-			value, ok := constString(f.info(), call.Args[1])
-			if base := f.responseSource(receiver(call)); ok && base != nil && strings.EqualFold(name, "Content-Type") {
-				value, _, _ = strings.Cut(value, ";")
-				if _, set := f.media[base]; !set {
-					f.media[base] = strings.TrimSpace(value)
-				}
+		switch key := funcKey(fn); {
+		case key == webPkg+".Response.WithHeader" && len(call.Args) == 2:
+			f.wrote(call, receiver(call), true)
+		case (key == "net/http.Header.Set" || key == "net/http.Header.Add") && len(call.Args) == 2:
+			// res.Header.Set, and not the Header of the request or of
+			// anything else.
+			if sel, ok := ast.Unparen(receiver(call)).(*ast.SelectorExpr); ok && sel.Sel.Name == "Header" && isNamed(f.info().TypeOf(sel.X), webPkg, "Response") {
+				f.wrote(call, sel.X, false)
 			}
 		}
 		if funcKey(fn) != webPkg+".Response.WithStatus" || len(call.Args) != 1 {
 			return true
 		}
+		base, _ := f.responseSource(receiver(call))
 		status, ok := constInt(f.info(), call.Args[0])
 		if !ok {
+			if base != nil {
+				f.runtime[base] = true
+			}
+
 			return true
 		}
-		if base := f.responseSource(receiver(call)); base != nil {
+		if base != nil {
 			// The outermost WithStatus is read first, and is the one that
 			// the response keeps.
 			if _, set := f.statuses[base]; !set {
@@ -342,27 +387,30 @@ func receiver(call *ast.CallExpr) ast.Expr {
 // responseSource returns the call that builds the response that expr
 // holds, through the methods chained onto it and a variable it was
 // assigned to. It returns nil when expr is nil or the call can't be found.
-func (f *frame) responseSource(expr ast.Expr) *ast.CallExpr {
+// direct is true when expr is chained onto the call itself, and false
+// when a variable holds the response in between.
+func (f *frame) responseSource(expr ast.Expr) (base *ast.CallExpr, direct bool) {
+	direct = true
 	for range 16 {
 		switch e := ast.Unparen(expr).(type) {
 		case *ast.Ident:
 			value, ok := f.assigned[f.info().ObjectOf(e)]
 			if !ok {
-				return nil
+				return nil, false
 			}
-			expr = value
+			expr, direct = value, false
 		case *ast.CallExpr:
 			fn := callee(f.info(), e)
 			if fn == nil || !strings.HasPrefix(funcKey(fn), webPkg+".Response.") {
-				return e
+				return e, direct
 			}
 			expr = receiver(e)
 		default:
-			return nil
+			return nil, false
 		}
 	}
 
-	return nil
+	return nil, false
 }
 
 // resolve replaces the function's type parameters in t with the caller's
@@ -526,8 +574,13 @@ func constString(info *types.Info, expr ast.Expr) (string, bool) {
 // call documents what one call in a handler says about the operation, and
 // returns what each of the call's results may answer with as an error.
 func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
+	f.seen[call] = true
 	fn := callee(f.info(), call)
 	if fn == nil {
+		if b.passes(f, call) {
+			b.passing[b.layer] = append(b.passing[b.layer], b.from(f, call).headers)
+		}
+
 		return nil
 	}
 	arg := func(i int) ast.Expr {
@@ -545,9 +598,21 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 
 	switch key {
 	case webPkg + ".Fail":
-		// The error answers with whatever it was given where it was made.
-		for _, one := range f.causesOf(arg(0)) {
-			b.implied(one.status, one.reason)
+		// The error answers with whatever it was given where it was made,
+		// and each of those answers has the headers chained onto the call.
+		held := f.causesOf(arg(0))
+		set, known := b.sets(f, call)
+		from := b.bare()
+		if known {
+			from = b.source(set...)
+		}
+		for _, one := range held {
+			b.impliedFrom(from, one.status, one.reason)
+		}
+		if len(held) == 0 {
+			for _, use := range set {
+				b.g.warn(use.pos, fmt.Sprintf("the header %q is set on an error whose status isn't known here, so it isn't documented: declare it with //openapi:header", use.name))
+			}
 		}
 
 	case webPkg + ".Request.Validate", webPkg + ".Request.ValidateIn":
@@ -624,6 +689,9 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 	case webPkg + ".Abort", webPkg + ".Abortf", webPkg + ".Errorf":
 		status, ok := f.constInt(arg(0))
 		if !ok {
+			// Its headers go undocumented with it, and aren't reported
+			// a second time.
+			f.used[call] = true
 			b.g.warn(call.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
 			return nil
 		}
@@ -633,16 +701,18 @@ func (b *builder) call(f *frame, call *ast.CallExpr) []causes {
 				reason = message(constant.StringVal(format))
 			}
 		}
-		b.fail(int(status), reason)
+		b.failFrom(b.from(f, call), int(status), reason)
 	case webPkg + ".Invalid", webPkg + ".InvalidErrors":
-		b.implied(http.StatusUnprocessableEntity)
+		b.impliedFrom(b.from(f, call), http.StatusUnprocessableEntity)
 
 	default:
 		if strings.HasPrefix(key, "go.laravel.com") {
 			return nil
 		}
 		if decl, ok := b.g.funcs[fn.Origin()]; ok && followed(fn) {
-			return b.walk(decl, call, f, f.statuses[call])
+			set, _ := b.sets(f, call)
+
+			return b.walk(decl, call, f, f.statuses[call], set...)
 		}
 	}
 
@@ -1036,7 +1106,9 @@ func columnOf(field field) string {
 
 // respond documents a response that the handler builds.
 func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string, value ast.Expr) {
-	if b.errorsOnly && cmp.Or(f.statuses[call], f.status, status) < 400 {
+	answered := cmp.Or(f.statuses[call], f.status, status)
+	if b.errorsOnly && answered < 400 {
+		f.used[call] = true
 		return
 	}
 
@@ -1045,9 +1117,12 @@ func (b *builder) respond(f *frame, call *ast.CallExpr, status int, media string
 	case value != nil:
 		mark := len(b.g.warnings)
 		schema = b.g.valueSchema(f, value)
-		if isOpenSchema(schema) && b.declares(cmp.Or(f.statuses[call], f.status, status)) {
+		if isOpenSchema(schema) && b.declares(answered) {
 			// A directive says what the value is, where its type doesn't.
+			// The response is still the handler's, with its headers.
 			b.g.forget(mark)
+			b.outcome(answered, false, b.from(f, call))
+
 			return
 		}
 	case strings.HasPrefix(media, "text/"):
@@ -1064,13 +1139,16 @@ func (b *builder) respondWith(f *frame, call *ast.CallExpr, status int, media st
 		status = override
 	}
 	if b.errorsOnly && status < 400 {
+		f.used[call] = true
 		return
 	}
 	if status == http.StatusNoContent || status == http.StatusNotModified {
 		media, schema = "", nil
 	}
 
-	out := b.outcome(status, false)
+	// The headers are the status's whatever its body is: a 204 has them,
+	// and so does a second response with the body of the first.
+	out := b.outcome(status, false, b.from(f, call))
 	if media == "" {
 		return
 	}
@@ -1123,7 +1201,7 @@ func (b *builder) file(f *frame, call *ast.CallExpr, name ast.Expr, missing bool
 	}
 	b.respondWith(f, call, http.StatusOK, cmp.Or(media, "application/octet-stream"), &spec.Schema{Type: "string", Format: "binary"})
 	if missing {
-		b.implied(http.StatusNotFound)
+		b.impliedFrom(b.bare(), http.StatusNotFound)
 	}
 }
 
@@ -1140,7 +1218,12 @@ func (b *builder) streamJSON(f *frame, call *ast.CallExpr) {
 
 // fail documents an error that the handler answers with itself.
 func (b *builder) fail(status int, reason ...string) {
-	out := b.outcome(status, false)
+	b.failFrom(b.source(), status, reason...)
+}
+
+// failFrom is fail for an answer whose headers are known.
+func (b *builder) failFrom(from source, status int, reason ...string) {
+	out := b.outcome(status, false, from)
 	out.because(status, reason...)
 	if status >= 400 {
 		out.content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
@@ -1150,9 +1233,14 @@ func (b *builder) fail(status int, reason ...string) {
 // implied documents an error that the framework answers with on the
 // handler's behalf, such as the 422 of a failed validation.
 func (b *builder) implied(status int, reason ...string) {
-	out, ok := b.status[status]
-	if !ok {
-		out = b.outcome(status, true)
+	b.impliedFrom(b.source(), status, reason...)
+}
+
+// impliedFrom is implied for an answer whose headers are known.
+func (b *builder) impliedFrom(from source, status int, reason ...string) {
+	_, answered := b.status[status]
+	out := b.outcome(status, true, from)
+	if !answered {
 		out.content["application/json"] = []*spec.Schema{b.g.errorSchema(status)}
 	}
 	out.because(status, reason...)
@@ -1160,23 +1248,27 @@ func (b *builder) implied(status int, reason ...string) {
 
 // outcome returns the responses of status for the caller to add to,
 // making them the first time. implied says whether the caller is the
-// framework answering on the handler's behalf.
+// framework answering on the handler's behalf, and from is the answer
+// that the caller found. It is the only place a status is made, so that
+// every answer is counted: a header is required when each of them has
+// it, and one that went uncounted would make it required by accident.
 //
 // A response the handler builds replaces the implied ones of its status,
-// bodies and all, and keeps their reasons, since whatever answered the
-// status before still does. An implied response joins what is already
-// there, and never replaces it.
-func (b *builder) outcome(status int, implied bool) *outcome {
+// bodies and all, and keeps their reasons and their answers, since
+// whatever answered the status before still does. An implied response
+// joins what is already there, and never replaces it.
+func (b *builder) outcome(status int, implied bool, from source) *outcome {
 	out := b.status[status]
 	if out == nil || (out.implied && !implied) {
 		replaced := out
 		out = &outcome{content: map[string][]*spec.Schema{}, implied: implied}
 		if replaced != nil {
 			// Whatever answered the status before still does.
-			out.reasons = replaced.reasons
+			out.reasons, out.sources = replaced.reasons, replaced.sources
 		}
 		b.status[status] = out
 	}
+	out.sources = append(out.sources, from)
 
 	return out
 }
@@ -1229,17 +1321,23 @@ func (b *builder) finish(read bool) {
 		b.op.Parameters = append(b.op.Parameters, b.pageParameter())
 	}
 
-	succeeds := false
-	for _, status := range slices.Sorted(func(yield func(int) bool) {
+	statuses := slices.Sorted(func(yield func(int) bool) {
 		for status := range b.status {
 			if !yield(status) {
 				return
 			}
 		}
-	}) {
+	})
+	headers := b.headers(statuses)
+
+	succeeds := false
+	for _, status := range statuses {
 		out := b.status[status]
 		succeeds = succeeds || status < 400
-		res := &spec.Response{Description: cmp.Or(list(out.reasons), descriptions[status], http.StatusText(status), "Response")}
+		res := &spec.Response{
+			Description: cmp.Or(list(out.reasons), descriptions[status], http.StatusText(status), "Response"),
+			Headers:     written(headers[status]),
+		}
 		for _, media := range slices.Sorted(func(yield func(string) bool) {
 			for media := range out.content {
 				if !yield(media) {

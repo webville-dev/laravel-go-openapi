@@ -10,6 +10,30 @@ sees it as a stale document after an upgrade.
 
 ## Unreleased
 
+- Response headers are documented. A response now has `headers` for what
+  the code sets on it: `WithHeader` and `res.Header.Set` or `Add` in a
+  handler or a helper, on `web.Abort`, `web.Fail` and a `web.Error`
+  literal's `Header` too; `Location` on a redirect; `Content-Disposition`
+  on `web.Download`, `DiskFile`, `DiskDownload`, `Attachment` and
+  `StreamDownload`; the rate-limit headers of `middleware.Throttle`, on
+  its 429 and on the responses it passes on; and what a middleware of the
+  application sets on the response of `next(r)`. A header is `required`
+  only when every response of the status is shown to have it, a constant
+  value is an example, and `Content-Type` and cookies are left out. The
+  README's "Response headers" section has the rules.
+- `//openapi:header <status> <Name> [<type>] ["<description>"]`, on a
+  handler or a middleware, declares a header the code doesn't show, or
+  describes or types one it does. A status of `*` is every response.
+- An application that sets headers, redirects, sends downloads or uses
+  `Throttle` gets a different document, so `openapi:generate --check`
+  reports its committed document as out of date until it is generated
+  again. A generated client sees the new `headers` and nothing else
+  changes. There are new warnings too, which fail `--strict`: a header
+  whose name isn't a constant, one set on a response that can't be
+  followed to the call that builds it or whose status isn't known, and a
+  `web.Error`'s `Header` that isn't a literal. A middleware's warning for
+  a directive it doesn't take now names `//openapi:header` beside
+  `//openapi:response`.
 - A `//openapi:type` or `//openapi:response` directive is checked wherever
   it is written. One on code that no documented route reaches was checked
   for its spelling and place alone: on a hidden handler, a handler that is

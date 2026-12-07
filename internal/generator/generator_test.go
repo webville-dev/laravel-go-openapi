@@ -64,6 +64,7 @@ var routes = []web.Route{
 	{URI: "/api/squads/search", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/inline.Search", JSON: true},
 	{URI: "/api/squads/spread", Methods: []string{"POST"}, Handler: "fixture/handlers/inline.Spread", JSON: true},
 	{URI: "/api/squads/held", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/inline.Held", JSON: true},
+	{URI: "/api/jobs/unread", Methods: []string{"GET", "HEAD"}, Handler: "fixture/handlers/headers.Unread", JSON: true},
 	{URI: "/api/anything", Handler: "fixture/routes.health", JSON: true},
 	{URI: "/api/{fallback...}", Handler: "go.laravel.com.notFound", JSON: true},
 }

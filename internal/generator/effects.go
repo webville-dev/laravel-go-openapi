@@ -60,6 +60,9 @@ type middlewareEffect struct {
 	scheme string
 	// signed marks a middleware that checks a signed URL.
 	signed bool
+	// own are the headers of the errors it answers with, and passes
+	// those it sets on every response it passes on from next.
+	own, passes []*headerDef
 }
 
 // middlewares are Laravel's middleware, by the name the route table gives
@@ -72,7 +75,24 @@ var middlewares = map[string]middlewareEffect{
 		causes: causes{{http.StatusForbidden, reasonSignature}},
 		signed: true,
 	},
-	middlewarePkg + ".Throttle": {causes: causes{{status: http.StatusTooManyRequests}}},
+	// The 429 is a *rate.TooManyAttemptsError, whose Header method gives
+	// all four. Every other response has the two that Throttle sets after
+	// next returns, or the same two from a stricter throttle inside it.
+	middlewarePkg + ".Throttle": {
+		causes: causes{{status: http.StatusTooManyRequests}},
+		own:    []*headerDef{headerRetryAfter, headerRateLimit, headerRateRemaining, headerRateReset},
+		passes: []*headerDef{headerRateLimit, headerRateRemaining},
+	},
+}
+
+// always returns Laravel's headers as ones an answer always has.
+func always(defs []*headerDef) []headerUse {
+	uses := make([]headerUse, len(defs))
+	for i, def := range defs {
+		uses[i] = headerUse{name: def.name, def: def, sure: true}
+	}
+
+	return uses
 }
 
 // middlewareName returns a middleware's name without its type arguments,
@@ -88,12 +108,21 @@ func middlewareName(name string) string {
 // middleware documents what the route's middleware does before the handler
 // runs: Laravel's from the table, and the application's own from its
 // source, as a handler's is read.
+//
+// Each is a layer around the next, outermost first, and the handler is
+// the innermost: what a middleware sets on the response of next is on
+// the answers of the layers inside it, and never on its own.
 func (b *builder) middleware() {
-	for _, name := range b.route.Middleware {
+	defer func() { b.layer = len(b.route.Middleware) }()
+	for layer, name := range b.route.Middleware {
+		b.layer = layer
 		bare := middlewareName(name)
 		if effect, ok := middlewares[bare]; ok {
 			for _, one := range effect.causes {
-				b.implied(one.status, one.reason)
+				b.impliedFrom(b.source(always(effect.own)...), one.status, one.reason)
+			}
+			if len(effect.passes) > 0 {
+				b.passing[layer] = append(b.passing[layer], always(effect.passes))
 			}
 			b.signed = b.signed || effect.signed
 			b.secure(effect.scheme)
@@ -117,6 +146,7 @@ func (b *builder) middleware() {
 		b.walk(decl, nil, nil, 0)
 		b.errorsOnly = false
 		b.declare(b.g.declaredResponses(b.g.directives[site]))
+		b.place(b.g.declaredHeaders(b.g.directives[site]), true)
 	}
 }
 
@@ -461,18 +491,29 @@ func (b *builder) composite(f *frame, lit *ast.CompositeLit) {
 	if !isNamed(f.info().TypeOf(lit), webPkg, "Error") {
 		return
 	}
+	var status int64
+	var known bool
+	var header ast.Expr
 	for _, element := range lit.Elts {
 		pair, ok := element.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		if name, ok := pair.Key.(*ast.Ident); ok && name.Name == "Status" {
-			if status, ok := f.constInt(pair.Value); ok {
-				b.fail(int(status))
-			} else {
+		name, ok := pair.Key.(*ast.Ident)
+		switch {
+		case !ok:
+		case name.Name == "Status":
+			if status, known = f.constInt(pair.Value); !known {
 				b.g.warn(pair.Value.Pos(), "the status isn't a constant, so the error response it sends isn't documented")
 			}
+		case name.Name == "Header":
+			header = pair.Value
 		}
+	}
+	if known {
+		// The headers go where the status does: on the response of every
+		// place the literal is written, whether or not it fails there.
+		b.failFrom(b.source(b.literalHeaders(f, header)...), int(status))
 	}
 }
 

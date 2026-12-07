@@ -19,6 +19,10 @@
       "description": "Has handlers with type parameters. The route table names one without its type arguments, as List[...], so which types a route's handler has is read from where the application uses it: see Register in the routes package."
     },
     {
+      "name": "Headers",
+      "description": "Sets response headers each way the generator reads."
+    },
+    {
       "name": "Health"
     },
     {
@@ -240,6 +244,33 @@
         "responses": {
           "202": {
             "description": "Accepted",
+            "headers": {
+              "X-Queue": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "examples": [
+                    "default"
+                  ]
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "The maximum number of requests allowed in the rate-limit window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "How many requests are left in the current window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -260,6 +291,24 @@
           },
           "403": {
             "description": "The user isn't allowed to do this.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "The maximum number of requests allowed in the rate-limit window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "How many requests are left in the current window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -270,6 +319,24 @@
           },
           "409": {
             "description": "The queue is full.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "The maximum number of requests allowed in the rate-limit window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "How many requests are left in the current window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -280,6 +347,24 @@
           },
           "422": {
             "description": "The request body failed validation.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "The maximum number of requests allowed in the rate-limit window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "How many requests are left in the current window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -290,6 +375,40 @@
           },
           "429": {
             "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "The maximum number of requests allowed in the rate-limit window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "How many requests are left in the current window.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "When the next request is allowed, as a Unix time in seconds.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -701,6 +820,15 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "Content-Disposition": {
+                "description": "How the browser should present the file, with its filename.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/pdf": {
                 "schema": {
@@ -711,7 +839,20 @@
             }
           },
           "302": {
-            "description": "Found"
+            "description": "Found",
+            "headers": {
+              "Location": {
+                "description": "Where the client is redirected.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference",
+                  "examples": [
+                    "/api/health"
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "description": "The resource wasn't found.",
@@ -1254,6 +1395,37 @@
           }
         }
       }
+    },
+    "/api/jobs/unread": {
+      "get": {
+        "operationId": "headers.unread",
+        "summary": "Sets headers that can't be read",
+        "tags": [
+          "Headers"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1366,6 +1538,19 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "Job": {
+        "description": "A piece of queued work.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "Lead": {

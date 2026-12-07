@@ -9,4 +9,10 @@ handlers/generics/generics.go:29: GET /api/many/orders: the handler generics.Man
 handlers/generics/generics.go:69: GET /api/crates/product: the handler generics.Crate.Show has type parameters, and the application uses it as Crate[Product].Show and Crate[Order].Show: the route table doesn't say which this route has, so T is documented by its constraint. Call it from a plain function for each route to document its types
 handlers/inline/inline.go:138: POST /api/squads/spread: the fields' rules are a list built when the request arrives, so they can't be read: the fields are documented without them
 handlers/inline/inline.go:152: GET /api/squads/held: this field's rules aren't a rule.Field call, so they can't be read
+handlers/headers/headers.go:205: GET /api/jobs/unread: a header's name isn't a constant, so the header isn't documented: declare it with //openapi:header
+handlers/headers/headers.go:208: GET /api/jobs/unread: the header "X-Failed" is set on an error whose status isn't known here, so it isn't documented: declare it with //openapi:header
+handlers/headers/headers.go:211: GET /api/jobs/unread: the header "X-Sized" is set on a response whose status isn't a constant, so it isn't documented: declare it with //openapi:header
+handlers/headers/headers.go:214: GET /api/jobs/unread: the error's headers aren't written out here with constant names, so they aren't documented: declare them with //openapi:header
+handlers/headers/headers.go:227: GET /api/jobs/unread: the header "X-Decorated" is set on a response that can't be followed back to the call that builds it, so it isn't documented: declare it with //openapi:header
+handlers/headers/headers.go:206: GET /api/jobs/unread: the header "X-Reassigned" is set on a response that can't be followed back to the call that builds it, so it isn't documented: declare it with //openapi:header
 -: ANY /api/anything: the route answers every method, which OpenAPI can't say: it is left out. Register it for the methods it handles

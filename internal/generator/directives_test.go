@@ -225,6 +225,7 @@ var misused = []web.Route{
 	get("/api/things/{thing}", "fixture/handlers/misuse.Show"),
 	get("/api/detached", "fixture/handlers/misuse.Detached"),
 	get("/api/secret", "fixture/handlers/misuse.Secret"),
+	get("/api/headed", "fixture/handlers/misuse.Headed", "fixture/middleware.Stamp"),
 }
 
 // Every directive that is misspelled, misplaced, malformed, redundant, or
@@ -324,8 +325,8 @@ func TestCoverageCountsTheSummaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, "the coverage", result.Coverage, generator.Coverage{
-		Operations: 3,
-		Summarized: 2,
+		Operations: 4,
+		Summarized: 3,
 		Undocumented: []generator.Undocumented{
 			{Pos: "handlers/misuse/misuse.go:135", Handler: "misuse.Detached", Routes: []string{"GET /api/detached"}},
 		},

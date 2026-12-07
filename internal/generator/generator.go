@@ -878,6 +878,8 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 		op:     &spec.Operation{Responses: spec.NewMap[*spec.Response]()},
 		params: map[string]*spec.Parameter{},
 		status: map[int]*outcome{},
+
+		passing: map[int][][]headerUse{},
 	}
 
 	fn, near, why := g.handler(route)
@@ -943,6 +945,7 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	}
 
 	b.declared = g.declaredResponses(own)
+	b.place(g.declaredHeaders(own), false)
 	b.typeArgs = g.handlerTypes(fn, decl.pkg.Name+"."+bareSymbol(symbol))
 	b.walk(decl, nil, nil, 0)
 	b.declare(b.declared)
