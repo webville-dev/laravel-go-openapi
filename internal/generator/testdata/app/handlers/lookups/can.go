@@ -189,3 +189,185 @@ func AuthorizeDynamicDeny(r *web.Request) *web.Response {
 
 	return web.NoContent()
 }
+
+// findOwner looks up the ticket's owner and never denies.
+func findOwner(ticket *models.Ticket) auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		_, err := model.Query[models.User]().WhereEq("id", ticket.ID).First(ctx)
+
+		return err
+	}
+}
+
+// guestSee denies a guest or user with 404 or 410.
+func guestSee(ticket *models.Ticket) auth.GuestAbility[models.User] {
+	return func(_ context.Context, _ *models.User) error {
+		if ticket.Status == models.Closed {
+			return auth.DenyAsNotFound()
+		}
+		if ticket.Internal != "" {
+			return auth.DenyWithStatus(http.StatusGone)
+		}
+
+		return nil
+	}
+}
+
+// guestOwn looks up a row and may also deny with 410.
+func guestOwn(ticket *models.Ticket) auth.GuestAbility[models.User] {
+	return func(ctx context.Context, user *models.User) error {
+		owner, err := model.Query[models.User]().WhereEq("id", ticket.ID).First(ctx)
+		if err != nil {
+			return err
+		}
+		if user == nil || owner.ID != user.ID {
+			return auth.DenyWithStatus(http.StatusGone)
+		}
+
+		return nil
+	}
+}
+
+// CanDenyOnly asks Can about a policy that only denies.
+func CanDenyOnly(r *web.Request) *web.Response {
+	ok, err := auth.Can(r, seeTicket(r, &models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// CanLookupOnly asks Can about a policy that only returns a lookup error.
+func CanLookupOnly(r *web.Request) *web.Response {
+	ok, err := auth.Can(r, findOwner(&models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// CanLookupAndDeny asks Can about a policy that both looks up a row and denies.
+func CanLookupAndDeny(r *web.Request) *web.Response {
+	ok, err := auth.Can(r, seeOwned(&models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// CanDenialLiteral asks Can about a policy that returns a Denial literal.
+func CanDenialLiteral(r *web.Request) *web.Response {
+	ok, err := auth.Can(r, restrictedTicket(&models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowsDenyOnly asks Allows about a policy that only denies.
+func AllowsDenyOnly(r *web.Request) *web.Response {
+	ok, err := auth.Allows(r, &models.User{}, seeTicket(r, &models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowsLookup asks Allows about a policy that looks up a row and denies.
+func AllowsLookup(r *web.Request) *web.Response {
+	ok, err := auth.Allows(r, &desk{}, handlesTicket(&models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowedDenyOnly calls Allowed on an Ability that only denies.
+func AllowedDenyOnly(r *web.Request) *web.Response {
+	ok, err := seeTicket(r, &models.Ticket{}).Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowedLookup calls Allowed on an Ability that looks up a row and denies.
+func AllowedLookup(r *web.Request) *web.Response {
+	ok, err := ownTicket(r, &models.Ticket{}).Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowedHeld calls Allowed on an Ability held in a local variable.
+func AllowedHeld(r *web.Request) *web.Response {
+	ability := ownTicket(r, &models.Ticket{})
+	ok, err := ability.Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// GuestAllowedDenyOnly calls Allowed on a GuestAbility that only denies.
+func GuestAllowedDenyOnly(r *web.Request) *web.Response {
+	ok, err := guestSee(&models.Ticket{}).Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// GuestAllowedLookup calls Allowed on a GuestAbility that looks up a row and denies.
+func GuestAllowedLookup(r *web.Request) *web.Response {
+	ok, err := guestOwn(&models.Ticket{}).Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// AllowedConverted calls Allowed on a function literal converted to Ability.
+func AllowedConverted(r *web.Request) *web.Response {
+	ok, err := auth.Ability[models.User](func(ctx context.Context, _ *models.User) error {
+		if _, err := model.Query[models.User]().First(ctx); err != nil {
+			return err
+		}
+
+		return auth.DenyAsNotFound()
+	}).Allowed(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// CanIgnoredError discards the error returned by Can.
+func CanIgnoredError(r *web.Request) *web.Response {
+	ok, _ := auth.Can(r, seeOwned(&models.Ticket{}))
+
+	return web.JSON(map[string]bool{"ok": ok})
+}
+
+// CanWrappedDenial asks Can about a policy that wraps its denials with fmt.Errorf.
+func CanWrappedDenial(r *web.Request) *web.Response {
+	ok, err := auth.Can(r, wrappedDenial(&models.Ticket{}))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]bool{"ok": ok})
+}

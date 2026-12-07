@@ -271,6 +271,16 @@ func (b *builder) effect(f *frame, call *ast.CallExpr, fn *types.Func, key strin
 		// last argument: AuthorizeFor is given who it asks about before it.
 		return last(f.causesOf(arg(len(call.Args) - 1))), true
 
+	case key == authPkg+".Can" || key == authPkg+".Allows":
+		// A denial becomes false, nil; any other error the policy returns
+		// comes back as the error result. The policy is the last argument:
+		// Allows is given who it asks about before it.
+		return last(f.causesOf(arg(len(call.Args) - 1)).withoutDenials()), true
+
+	case key == authPkg+".Ability.Allowed" || key == authPkg+".GuestAbility.Allowed":
+		// Allowed delegates to Can with the receiver as the policy.
+		return last(f.causesOf(receiver(call)).withoutDenials()), true
+
 	case key == authPkg+".Found":
 		// A missing user is nil, nil.
 		return last(f.causesOf(arg(1)).without(notFound)), true

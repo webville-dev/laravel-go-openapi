@@ -317,6 +317,7 @@ err := r.ValidateInto(&form,
 | A helper of the application that returns `*web.Response` or takes `*web.Request` | Followed, up to eight calls deep, with the arguments it is called with (see below) |
 | `web.Abort(code)`, `web.Abortf`, `web.Errorf`, `web.Error{Status: code}` | That status, with the error schema. A constant message describes the response, with each formatted value as `…` |
 | `auth.Authorize`, `auth.AuthorizeFor` | 403, and whatever the policy returns where that error reaches `web.Fail`: `DenyAsNotFound` is 404, `DenyWithStatus(code)` and `&auth.Denial{Status: code}` that status, `Deny` and `Allow` 403. A denial passed straight to `web.Fail` is documented the same way |
+| `auth.Can`, `auth.Allows`, `auth.Ability.Allowed`, `auth.GuestAbility.Allowed` | No 403: denials become `false`, so the error carries only the policy's other errors (such as the 404 of a row it looks up), where that error reaches `web.Fail` |
 | `First`, `Sole`, `Find`, `FindMorph`, `auth.Found` | 404, where the error reaches the response (see below) |
 | Validating a body | 422 with the validation error schema |
 | Reading the query | 400, when a parameter is required |
@@ -354,7 +355,8 @@ is text in the new one and not wrapped by it, so it carries no 404; only
 the operand of a `%w` does. Denials (`auth.Deny`, `auth.Allow`,
 `auth.DenyAsNotFound`, `auth.DenyWithStatus`, and `&auth.Denial{Status: code}`)
 are followed the same way, and documented only where their error reaches
-`web.Fail`, while `db.IsNotFound` drops only a missing row's 404.
+`web.Fail`: `auth.Can`, `auth.Allows`, and `Allowed` drop them, while
+`db.IsNotFound` drops only a missing row's 404.
 
 ### Response headers
 
@@ -790,9 +792,6 @@ branch.
   `res = res.WithHeader(...)`, or on a response handed to a helper. It is
   a warning: chain `WithHeader` onto the call that builds the response,
   or declare the header with `//openapi:header`.
-- **`auth.Can` and `auth.Allows`.** A denial is their `false`, and the
-  error they return is the policy's own, such as the 404 of a row it looks
-  up: an operation that fails with that error doesn't have its status.
 - **Routes that answer every method** (`route.Any`), which OpenAPI can't
   express.
 - **A generic handler registered with several types.** The route table

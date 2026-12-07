@@ -10,15 +10,23 @@ sees it as a stale document after an upgrade.
 
 ## Unreleased
 
-- Authorization denials (`auth.Deny`, `auth.Allow`, `auth.DenyAsNotFound`,
-  `auth.DenyWithStatus`, and `&auth.Denial{Status: code}` with a constant
-  status) now travel on the error value instead of being recorded where
-  they are written, and are documented only where that error reaches
-  `web.Fail`. An `auth.Authorize` or `auth.AuthorizeFor` whose error isn't
+- `auth.Can`, `auth.Allows`, `auth.Ability.Allowed`, and
+  `auth.GuestAbility.Allowed` are read. A denial is their `false`, so they
+  add no 403 and drop the policy's denials (`auth.Deny`, `auth.Allow`,
+  `auth.DenyAsNotFound`, `auth.DenyWithStatus`, and
+  `&auth.Denial{Status: code}`), returning only the policy's other errors,
+  such as the 404 of a row it looks up.
+- Authorization denials now travel on the error value instead of being
+  recorded where they are written, and are documented only where that
+  error reaches `web.Fail`. `&auth.Denial{Status: code}` with a constant
+  status is read the same way.
+- An application that calls `auth.Can`, `auth.Allows`, or `Allowed` gains
+  the policy's real error statuses and loses denial statuses that can't be
+  sent; an `auth.Authorize` or `auth.AuthorizeFor` whose error isn't
   passed to `web.Fail` (such as one that calls `web.Abort(403)` instead)
-  no longer documents the policy's denial statuses, so
-  `openapi:generate --check` may report its committed document as out of
-  date until it is generated again.
+  no longer documents the policy's denial statuses. For those
+  applications, `openapi:generate --check` reports the committed document
+  as out of date until it is generated again.
 
 ## v0.4.0 — 2026-12-07
 

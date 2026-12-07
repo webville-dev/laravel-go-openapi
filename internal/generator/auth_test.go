@@ -8,6 +8,40 @@ import (
 	"github.com/webville-dev/laravel-go-openapi/internal/generator"
 )
 
+// Can, Allows, and Allowed turn denials into false, nil and only return the
+// policy's own errors, adding no 403 of their own.
+func TestCanAllowsAndAllowedDropDenialsAndKeepPolicyErrors(t *testing.T) {
+	cases := []struct {
+		handler string
+		want    []string
+	}{
+		{"CanDenyOnly", []string{"200"}},
+		{"CanLookupOnly", []string{"200", "404"}},
+		{"CanLookupAndDeny", []string{"200", "404"}},
+		{"CanDenialLiteral", []string{"200"}},
+		{"AllowsDenyOnly", []string{"200"}},
+		{"AllowsLookup", []string{"200", "404"}},
+		{"AllowedDenyOnly", []string{"200"}},
+		{"AllowedLookup", []string{"200", "404"}},
+		{"AllowedHeld", []string{"200", "404"}},
+		{"GuestAllowedDenyOnly", []string{"200"}},
+		{"GuestAllowedLookup", []string{"200", "404"}},
+		{"AllowedConverted", []string{"200", "404"}},
+		{"CanIgnoredError", []string{"200"}},
+		{"CanWrappedDenial", []string{"200"}},
+	}
+
+	var routes []web.Route
+	for _, tc := range cases {
+		routes = append(routes, get("/api/can/"+tc.handler, "fixture/handlers/lookups."+tc.handler))
+	}
+	doc := documentOf(t, generator.Config{}, routes...)
+	for _, tc := range cases {
+		equal(t, tc.handler+"'s statuses", doc.statuses("/api/can/"+tc.handler, "get"), tc.want)
+	}
+	doc.wantWarnings()
+}
+
 // Denials are documented where their error reaches web.Fail, and not where
 // the denial is written or discarded.
 func TestDenialsAreDocumentedWhereTheirErrorReachesFail(t *testing.T) {

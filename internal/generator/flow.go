@@ -16,7 +16,8 @@ type cause struct {
 	// reason is a sentence for the response's description. Empty is the
 	// usual reason for the status, from descriptions.
 	reason string
-	// denial marks an *auth.Denial.
+	// denial marks an *auth.Denial, which auth.Can, auth.Allows, and
+	// Allowed turn into false, nil rather than returning as an error.
 	denial bool
 }
 
@@ -41,6 +42,11 @@ func (c causes) with(more ...cause) causes {
 // without returns the causes that aren't a non-denial of status.
 func (c causes) without(status int) causes {
 	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.status == status && !one.denial })
+}
+
+// withoutDenials returns the causes that aren't authorization denials.
+func (c causes) withoutDenials() causes {
+	return slices.DeleteFunc(slices.Clone(c), func(one cause) bool { return one.denial })
 }
 
 // only returns the non-denial causes of status.
