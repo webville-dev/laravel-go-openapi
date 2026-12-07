@@ -923,7 +923,7 @@ func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema
 	}
 	call, ok := group.calls[given.call.Pos()]
 	if !ok {
-		call = &heldCall{rules: rules, route: g.route}
+		call = &heldCall{rules: rules, route: g.route, unbound: g.unbound}
 		group.calls[given.call.Pos()] = call
 	}
 	ref := &spec.Schema{}
@@ -943,11 +943,13 @@ type heldBody struct {
 }
 
 // heldCall is a call that passes rules: the rules, the first route that
-// reads it, and the references to its body, which nameHeld fills in.
+// reads it, any unbound type parameters of that route, and the references
+// to its body, which nameHeld fills in.
 type heldCall struct {
-	rules map[*types.Var]*fieldRules
-	route string
-	refs  []*spec.Schema
+	rules   map[*types.Var]*fieldRules
+	route   string
+	unbound map[*types.TypeParam]bool
+	refs    []*spec.Schema
 }
 
 // heldSchema returns the schema of st's fields held to rules. t is the
@@ -968,13 +970,14 @@ func (g *generator) heldSchema(t *types.Named, st *types.Struct, rules map[*type
 // two such calls into one type has no one body to name for itself, so each
 // is written out where it is read.
 func (g *generator) nameHeld() {
-	route := g.route
-	defer func() { g.route = route }()
+	route, unbound := g.route, g.unbound
+	defer func() { g.route, g.unbound = route, unbound }()
 
 	keys := slices.Sorted(maps.Keys(g.heldForms))
 	for _, key := range keys {
 		group := g.heldForms[key]
-		g.route = group.calls[slices.Min(slices.Collect(maps.Keys(group.calls)))].route
+		first := group.calls[slices.Min(slices.Collect(maps.Keys(group.calls)))]
+		g.route, g.unbound = first.route, first.unbound
 		g.apart(func() *spec.Schema {
 			for _, f := range g.fields(group.st, request) {
 				inner, _ := strip(f.v.Type())
@@ -992,7 +995,7 @@ func (g *generator) nameHeld() {
 		if len(group.calls) > 1 {
 			for _, at := range slices.Sorted(maps.Keys(group.calls)) {
 				call := group.calls[at]
-				g.route = call.route
+				g.route, g.unbound = call.route, call.unbound
 				schema := g.apart(func() *spec.Schema { return g.heldSchema(group.t, group.st, call.rules, "") })
 				for _, ref := range call.refs {
 					*ref = *schema
@@ -1003,7 +1006,7 @@ func (g *generator) nameHeld() {
 		}
 
 		for _, call := range group.calls {
-			g.route = call.route
+			g.route, g.unbound = call.route, call.unbound
 			name := g.heldName(key, group)
 			g.schemas.Set(name, g.apart(func() *spec.Schema { return g.heldSchema(group.t, group.st, call.rules, name) }))
 			for _, ref := range call.refs {

@@ -176,8 +176,9 @@ type generator struct {
 	// instances are the lists of type arguments that the source uses each
 	// generic function, and each method of a generic type, with as a
 	// value, in the order they are first written. unbound are the type
-	// parameters of the handlers that have no one list, and so are
-	// documented by their constraints.
+	// parameters of the operation being built when its route couldn't be
+	// settled to one list of type arguments, and so are documented by
+	// their constraints.
 	instances map[*types.Func][][]types.Type
 	unbound   map[*types.TypeParam]bool
 	// vars are the package-level variables with an initial value, and
@@ -284,7 +285,6 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 		pkgs:      map[string]*packages.Package{},
 		funcs:     map[*types.Func]funcDecl{},
 		instances: map[*types.Func][][]types.Type{},
-		unbound:   map[*types.TypeParam]bool{},
 		docs:      map[token.Pos]string{},
 		vars:      map[*types.Var]varDecl{},
 		changed:   map[*types.Var]bool{},
@@ -872,6 +872,9 @@ func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, wh
 // operation documents one method of route. It returns nil for a handler
 // that //openapi:hide leaves out.
 func (g *generator) operation(route web.Route, method string, params []string) *spec.Operation {
+	g.unbound = nil
+	defer func() { g.unbound = nil }()
+
 	b := &builder{
 		g:      g,
 		route:  route,
@@ -984,11 +987,13 @@ func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypePar
 		return args
 	}
 
+	unbound := map[*types.TypeParam]bool{}
 	var names []string
 	for tparam := range params.TypeParams() {
-		g.unbound[tparam] = true
+		unbound[tparam] = true
 		names = append(names, tparam.Obj().Name())
 	}
+	g.unbound = unbound
 	found := "the application's source never uses it with its type arguments"
 	if len(uses) > 0 {
 		var written []string
