@@ -175,12 +175,15 @@ type generator struct {
 	docs map[token.Pos]string
 	// instances are the lists of type arguments that the source uses each
 	// generic function, and each method of a generic type, with as a
-	// value, in the order they are first written. unbound are the type
-	// parameters of the operation being built when its route couldn't be
-	// settled to one list of type arguments, and so are documented by
-	// their constraints.
-	instances map[*types.Func][][]types.Type
-	unbound   map[*types.TypeParam]bool
+	// value, in the order they are first written. registrations are the
+	// route registrations on *routing.Router that name one with a constant
+	// path, keyed by its origin function. unbound are the type parameters
+	// of the operation being built when its route couldn't be settled to
+	// one list of type arguments, and so are documented by their
+	// constraints.
+	instances     map[*types.Func][][]types.Type
+	registrations map[*types.Func][]registration
+	unbound       map[*types.TypeParam]bool
 	// vars are the package-level variables with an initial value, and
 	// changed are the ones that the application assigns to later.
 	vars    map[*types.Var]varDecl
@@ -238,6 +241,15 @@ type generator struct {
 	warned   map[Warning]bool
 }
 
+// registration is a route registration on a *routing.Router whose handler
+// names a generic function or a method of a generic type with concrete
+// type arguments, along with its HTTP methods and static path.
+type registration struct {
+	args    []types.Type
+	methods []string
+	path    string
+}
+
 // funcDecl is the declaration of a function or method, with the package it
 // is in: a body's expressions are typed by its own package's information,
 // and the walk follows calls from one package into another.
@@ -280,19 +292,20 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 	routes = slices.DeleteFunc(slices.Clone(routes), func(route web.Route) bool { return !include(route) })
 
 	g := &generator{
-		cfg:       cfg,
-		fset:      token.NewFileSet(),
-		pkgs:      map[string]*packages.Package{},
-		funcs:     map[*types.Func]funcDecl{},
-		instances: map[*types.Func][][]types.Type{},
-		docs:      map[token.Pos]string{},
-		vars:      map[*types.Var]varDecl{},
-		changed:   map[*types.Var]bool{},
-		schemas:   spec.NewMap[*spec.Schema](),
-		names:     map[string]string{},
-		taken:     map[string]string{},
-		heldForms: map[string]*heldBody{},
-		rules:     map[*types.TypeName]*typeRules{},
+		cfg:           cfg,
+		fset:          token.NewFileSet(),
+		pkgs:          map[string]*packages.Package{},
+		funcs:         map[*types.Func]funcDecl{},
+		instances:     map[*types.Func][][]types.Type{},
+		registrations: map[*types.Func][]registration{},
+		docs:          map[token.Pos]string{},
+		vars:          map[*types.Var]varDecl{},
+		changed:       map[*types.Var]bool{},
+		schemas:       spec.NewMap[*spec.Schema](),
+		names:         map[string]string{},
+		taken:         map[string]string{},
+		heldForms:     map[string]*heldBody{},
+		rules:         map[*types.TypeName]*typeRules{},
 
 		directives:        map[token.Pos][]*directive{},
 		packageDirectives: map[*packages.Package]map[token.Pos][]*directive{},
@@ -597,6 +610,7 @@ func (g *generator) index(pkg *packages.Package, file *ast.File) {
 	g.indexVars(pkg, file)
 	g.indexDirectives(pkg, file)
 	g.indexInstances(pkg, file)
+	g.indexRegistrations(pkg, file)
 
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
@@ -641,11 +655,8 @@ func (g *generator) indexInstances(pkg *packages.Package, file *ast.File) {
 	info := pkg.TypesInfo
 	called := map[ast.Node]bool{}
 	record := func(fn *types.Func, args *types.TypeList) {
-		list := make([]types.Type, args.Len())
-		for i := range list {
-			list[i] = args.At(i)
-		}
-		if len(list) == 0 || slices.ContainsFunc(list, parameterized) {
+		list := typeArgs(args)
+		if len(list) == 0 {
 			return
 		}
 		same := func(known []types.Type) bool { return slices.EqualFunc(known, list, types.Identical) }
@@ -679,6 +690,297 @@ func (g *generator) indexInstances(pkg *packages.Package, file *ast.File) {
 
 		return true
 	})
+}
+
+// typeArgs returns the concrete type arguments in args, or nil when args
+// is empty or still contains a type parameter.
+func typeArgs(args *types.TypeList) []types.Type {
+	if args == nil || args.Len() == 0 {
+		return nil
+	}
+	list := make([]types.Type, args.Len())
+	for i := range list {
+		list[i] = args.At(i)
+	}
+	if slices.ContainsFunc(list, parameterized) {
+		return nil
+	}
+
+	return list
+}
+
+// indexRegistrations records calls to *routing.Router's route registration
+// methods whose handler argument names a generic function or a method of a
+// generic type with concrete type arguments, and whose path (and Match
+// methods) are constants.
+func (g *generator) indexRegistrations(pkg *packages.Package, file *ast.File) {
+	info := pkg.TypesInfo
+	// groups maps a Group callback's router parameter to the receiver
+	// expression Group was called on, when that parameter isn't reassigned
+	// in the callback.
+	groups := map[*types.Var]ast.Expr{}
+
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, fn := routerMethod(info, call)
+		if fn == nil {
+			return true
+		}
+
+		switch funcKey(fn) {
+		case routingPkg + ".Router.Group":
+			if len(call.Args) != 1 {
+				return true
+			}
+			lit, ok := ast.Unparen(call.Args[0]).(*ast.FuncLit)
+			if !ok || lit.Type.Params == nil || len(lit.Type.Params.List) != 1 || len(lit.Type.Params.List[0].Names) != 1 {
+				return true
+			}
+			param, ok := info.Defs[lit.Type.Params.List[0].Names[0]].(*types.Var)
+			if ok && !assignedIn(info, lit.Body, param) {
+				groups[param] = sel.X
+			}
+		case routingPkg + ".Router.Get":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodGet}, call.Args, 0, 1)
+		case routingPkg + ".Router.Post":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodPost}, call.Args, 0, 1)
+		case routingPkg + ".Router.Put":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodPut}, call.Args, 0, 1)
+		case routingPkg + ".Router.Patch":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodPatch}, call.Args, 0, 1)
+		case routingPkg + ".Router.Delete":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodDelete}, call.Args, 0, 1)
+		case routingPkg + ".Router.Options":
+			g.recordRegistration(info, groups, sel.X, []string{http.MethodOptions}, call.Args, 0, 1)
+		case routingPkg + ".Router.Match":
+			if len(call.Args) != 3 {
+				return true
+			}
+			methods, ok := constMethods(info, call.Args[0])
+			if !ok {
+				return true
+			}
+			g.recordRegistration(info, groups, sel.X, methods, call.Args, 1, 2)
+		}
+
+		return true
+	})
+}
+
+// routerMethod returns the selector and method called by a method-value
+// call on *routing.Router, or nil otherwise.
+func routerMethod(info *types.Info, call *ast.CallExpr) (*ast.SelectorExpr, *types.Func) {
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil, nil
+	}
+	selection := info.Selections[sel]
+	if selection == nil || selection.Kind() != types.MethodVal {
+		return nil, nil
+	}
+	fn, ok := selection.Obj().(*types.Func)
+	if !ok || !strings.HasPrefix(funcKey(fn), routingPkg+".Router.") {
+		return nil, nil
+	}
+
+	return sel, fn
+}
+
+func (g *generator) recordRegistration(info *types.Info, groups map[*types.Var]ast.Expr, recv ast.Expr, methods []string, args []ast.Expr, uriIdx, handlerIdx int) {
+	if len(args) <= max(uriIdx, handlerIdx) {
+		return
+	}
+	uri, ok := constString(info, args[uriIdx])
+	if !ok {
+		return
+	}
+	fn, targs := genericHandler(info, args[handlerIdx])
+	if fn == nil {
+		return
+	}
+	g.registrations[fn] = append(g.registrations[fn], registration{
+		args:    targs,
+		methods: methods,
+		path:    staticRoutePath(info, groups, recv, uri),
+	})
+}
+
+// genericHandler returns the origin function and concrete type arguments
+// named by expr when expr is an instantiated generic function or a method
+// value of a generic type, read as indexInstances reads them.
+func genericHandler(info *types.Info, expr ast.Expr) (*types.Func, []types.Type) {
+	expr = ast.Unparen(expr)
+	if sel, ok := expr.(*ast.SelectorExpr); ok {
+		if selection := info.Selections[sel]; selection != nil && selection.Kind() == types.MethodVal {
+			if method, ok := selection.Obj().(*types.Func); ok {
+				if args := typeArgs(receiverArgs(method)); len(args) > 0 {
+					return method.Origin(), args
+				}
+			}
+
+			return nil, nil
+		}
+	}
+
+	switch indexed := expr.(type) {
+	case *ast.IndexExpr:
+		expr = ast.Unparen(indexed.X)
+	case *ast.IndexListExpr:
+		expr = ast.Unparen(indexed.X)
+	}
+
+	var id *ast.Ident
+	switch expr := expr.(type) {
+	case *ast.Ident:
+		id = expr
+	case *ast.SelectorExpr:
+		id = expr.Sel
+	}
+	if id == nil {
+		return nil, nil
+	}
+	instance, generic := info.Instances[id]
+	fn, ok := info.Uses[id].(*types.Func)
+	if !ok || !generic {
+		return nil, nil
+	}
+	args := typeArgs(instance.TypeArgs)
+	if len(args) == 0 {
+		return nil, nil
+	}
+
+	return fn.Origin(), args
+}
+
+// constMethods returns the upper-cased HTTP methods of a non-empty
+// constant []string literal, or false for anything else.
+func constMethods(info *types.Info, expr ast.Expr) ([]string, bool) {
+	lit, ok := ast.Unparen(expr).(*ast.CompositeLit)
+	if !ok || len(lit.Elts) == 0 {
+		return nil, false
+	}
+	methods := make([]string, 0, len(lit.Elts))
+	for _, elt := range lit.Elts {
+		method, ok := constString(info, elt)
+		if !ok {
+			return nil, false
+		}
+		methods = append(methods, strings.ToUpper(method))
+	}
+
+	return methods, true
+}
+
+// staticRoutePath rebuilds the known static path of a registration by
+// walking outward through constant Prefix calls, derived routers, and
+// enclosing Group callbacks, stopping at anything the source doesn't show.
+func staticRoutePath(info *types.Info, groups map[*types.Var]ast.Expr, recv ast.Expr, uri string) string {
+	path := joinRoutePath("", uri)
+	seen := map[*types.Var]bool{}
+	for expr := recv; expr != nil; {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.CallExpr:
+			sel, fn := routerMethod(info, e)
+			if fn == nil {
+				return path
+			}
+			switch funcKey(fn) {
+			case routingPkg + ".Router.Prefix":
+				if len(e.Args) != 1 {
+					return path
+				}
+				prefix, ok := constString(info, e.Args[0])
+				if !ok {
+					return path
+				}
+				path = joinRoutePath(prefix, path)
+				expr = sel.X
+			case routingPkg + ".Router.Name",
+				routingPkg + ".Router.Domain",
+				routingPkg + ".Router.Middleware",
+				routingPkg + ".Router.Without",
+				routingPkg + ".Router.WithHead",
+				routingPkg + ".Router.JSON",
+				routingPkg + ".Router.Where",
+				routingPkg + ".Router.Limits",
+				routingPkg + ".Router.Timeout":
+				expr = sel.X
+			default:
+				return path
+			}
+		case *ast.Ident:
+			v, ok := info.Uses[e].(*types.Var)
+			if !ok || seen[v] {
+				return path
+			}
+			outer, ok := groups[v]
+			if !ok {
+				return path
+			}
+			seen[v] = true
+			expr = outer
+		default:
+			return path
+		}
+	}
+
+	return path
+}
+
+// assignedIn reports whether body assigns to, redeclares, or takes the
+// address of v.
+func assignedIn(info *types.Info, body *ast.BlockStmt, v *types.Var) bool {
+	if body == nil {
+		return false
+	}
+	found := false
+	check := func(expr ast.Expr) {
+		if id, ok := ast.Unparen(expr).(*ast.Ident); ok && info.Uses[id] == v {
+			found = true
+		}
+	}
+	ast.Inspect(body, func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		switch node := node.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range node.Lhs {
+				check(lhs)
+			}
+		case *ast.RangeStmt:
+			check(node.Key)
+			check(node.Value)
+		case *ast.UnaryExpr:
+			if node.Op == token.AND {
+				check(node.X)
+			}
+		}
+
+		return !found
+	})
+
+	return found
+}
+
+// joinRoutePath mirrors go.laravel.com/routing's join: one leading slash
+// and no trailing slash (except "/").
+func joinRoutePath(prefix, uri string) string {
+	joined := strings.Trim(prefix, "/") + "/" + strings.Trim(uri, "/")
+
+	return "/" + strings.Trim(joined, "/")
+}
+
+// pathMatches reports whether known equals uri or is a suffix of uri at a
+// segment boundary, after slash normalisation matching routing.Router.
+func pathMatches(uri, known string) bool {
+	uri = joinRoutePath("", uri)
+	known = joinRoutePath("", known)
+
+	return uri == known || (known != "/" && strings.HasSuffix(uri, known))
 }
 
 // receiverArgs returns the type arguments of the generic type that method
@@ -949,7 +1251,7 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 
 	b.declared = g.declaredResponses(own)
 	b.place(g.declaredHeaders(own), false)
-	b.typeArgs = g.handlerTypes(fn, decl.pkg.Name+"."+bareSymbol(symbol))
+	b.typeArgs = g.handlerTypes(fn, decl.pkg.Name+"."+bareSymbol(symbol), method, route.URI)
 	b.walk(decl, nil, nil, 0)
 	b.declare(b.declared)
 	b.finish(true)
@@ -959,15 +1261,16 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 
 // handlerTypes returns the type arguments of a handler that has type
 // parameters, for the walk to read its body with. The route table has
-// none of them, so they are the ones the application's source uses the
-// handler with, when it uses it with one list of them and no other.
+// none of them, so when the application's source uses the handler with
+// one list of type arguments and no other, that list is used.
 //
-// With several lists, or none that the source shows, nothing says which a
-// route has: the same handler answers each of its routes, and the call
-// that registered one isn't in the route table to match it by. The type
-// parameters are then left for their constraints to document, which is
-// reported once, at the handler, with what was found.
-func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypeParam]types.Type {
+// With several lists, it matches the route by HTTP method and the static
+// path of each registration on *routing.Router (exact or a suffix at a
+// segment boundary), resolving when every matching registration agrees on
+// one list of type arguments. Otherwise, or when the source never uses
+// the handler with type arguments, this operation's type parameters are
+// left for their constraints to document, reported once at the handler.
+func (g *generator) handlerTypes(fn *types.Func, name, method, uri string) map[*types.TypeParam]types.Type {
 	sig := fn.Signature()
 	params := sig.TypeParams()
 	if sig.Recv() != nil {
@@ -977,14 +1280,23 @@ func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypePar
 		return nil
 	}
 
-	uses := g.instances[fn]
-	if len(uses) == 1 && len(uses[0]) == params.Len() {
+	bind := func(list []types.Type) map[*types.TypeParam]types.Type {
 		args := map[*types.TypeParam]types.Type{}
-		for i, arg := range uses[0] {
+		for i, arg := range list {
 			args[params.At(i)] = arg
 		}
 
 		return args
+	}
+
+	uses := g.instances[fn.Origin()]
+	if len(uses) == 1 && len(uses[0]) == params.Len() {
+		return bind(uses[0])
+	}
+	if len(uses) > 1 {
+		if matched := g.matchRegistration(fn.Origin(), method, uri, params.Len()); matched != nil {
+			return bind(matched)
+		}
 	}
 
 	unbound := map[*types.TypeParam]bool{}
@@ -1004,10 +1316,10 @@ func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypePar
 			}
 			// The arguments go where the source writes them, after the
 			// function's name or the receiver's.
-			owner, method, _ := strings.Cut(name[strings.Index(name, ".")+1:], ".")
+			owner, member, _ := strings.Cut(name[strings.Index(name, ".")+1:], ".")
 			one := fmt.Sprintf("%s[%s]", owner, strings.Join(list, ", "))
-			if method != "" {
-				one += "." + method
+			if member != "" {
+				one += "." + member
 			}
 			written = append(written, one)
 		}
@@ -1021,6 +1333,28 @@ func (g *generator) handlerTypes(fn *types.Func, name string) map[*types.TypePar
 		name, found, series(names), documented))
 
 	return nil
+}
+
+// matchRegistration returns the single list of want type arguments shared
+// by all indexed registrations of fn whose methods include method and
+// whose known path matches uri, or nil when none or several distinct lists
+// match.
+func (g *generator) matchRegistration(fn *types.Func, method, uri string, want int) []types.Type {
+	var matched []types.Type
+	for _, reg := range g.registrations[fn.Origin()] {
+		if len(reg.args) != want || !slices.Contains(reg.methods, method) || !pathMatches(uri, reg.path) {
+			continue
+		}
+		if matched == nil {
+			matched = reg.args
+			continue
+		}
+		if !slices.EqualFunc(matched, reg.args, types.Identical) {
+			return nil
+		}
+	}
+
+	return matched
 }
 
 // series writes a list as a sentence does: "A", "A and B", "A, B, and C".

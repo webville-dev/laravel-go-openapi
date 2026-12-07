@@ -10,6 +10,16 @@ sees it as a stale document after an upgrade.
 
 ## Unreleased
 
+- A generic handler, or a method of a generic type, registered with
+  several lists of type arguments is now matched to each route by HTTP
+  method and the path the source shows on `*routing.Router` (`Get`,
+  `Post`, `Put`, `Patch`, `Delete`, `Options`, and `Match` with constant
+  methods), including constant `Prefix(...)` chains and
+  `Prefix(...).Group(...)` callbacks. Those routes are documented with
+  their concrete types instead of their type parameters' constraints, and
+  their warnings go away. Applications with such routes get a different
+  document, so `openapi:generate --check` reports the committed document
+  as out of date until it is generated again.
 - `auth.Can`, `auth.Allows`, `auth.Ability.Allowed`, and
   `auth.GuestAbility.Allowed` are read. A denial is their `false`, so they
   add no 403 and drop the policy's denials (`auth.Deny`, `auth.Allow`,

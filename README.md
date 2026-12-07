@@ -493,6 +493,15 @@ GET routes, is numbered (`posts.index.get.2`) and reported with the route
 that has it, since which route gets the number depends on their order. The
 fix is Laravel's own: `route.Get("/archive", posts.Index).Name("posts.archive")`.
 
+A generic handler, or a method of a generic type, is documented with the
+type arguments the application uses it with. When the application uses it
+with one list of types, every route gets those types. When it uses the
+handler with several, each route is matched to its `*routing.Router`
+registration by HTTP method and the path the source shows, including
+constant `Prefix(...)` chains and `Prefix(...).Group(...)` callbacks. When
+no single list matches, each type parameter is documented by its
+constraint, with a warning.
+
 ### Component names
 
 A component is named after its type: `Post`, or `EnvelopePostList` for an
@@ -794,12 +803,15 @@ branch.
   or declare the header with `//openapi:header`.
 - **Routes that answer every method** (`route.Any`), which OpenAPI can't
   express.
-- **A generic handler registered with several types.** The route table
-  names `List[Product]` and `List[Order]` alike, as `List[...]`. A handler
-  the application uses with one list of types is documented with them.
-  With several, each type parameter is documented by its constraint, with
-  a warning: register a plain function for each route that calls the
-  handler with its types.
+- **A generic handler whose route can't be matched to its registration.**
+  When the application uses a generic handler with several lists of types,
+  each route is matched by method and the path the source shows (including
+  constant `Prefix(...).Group` chains). A registration whose path or
+  `Match` methods aren't constants, one made through a helper or a
+  variable, or registrations with different types whose known paths match
+  the same route can't be told apart: each type parameter is documented by
+  its constraint, with a warning. Call the handler from a plain function
+  for each route to document its types.
 - **Closure handlers and closure middleware.** The route is listed with
   its path and method only; a closure middleware's errors aren't known.
 - **The web group's routes.** Only JSON routes are documented by default;

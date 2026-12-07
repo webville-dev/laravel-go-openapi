@@ -26,6 +26,7 @@ import (
 // effects.go.
 const (
 	webPkg        = "go.laravel.com/web"
+	routingPkg    = "go.laravel.com/routing"
 	modelPkg      = "go.laravel.com/model"
 	authPkg       = "go.laravel.com/auth"
 	validationPkg = "go.laravel.com/validation"
