@@ -1,4 +1,3 @@
-routes/api.go:10: GET /api/ping: the handler is a closure, which the route table can't name: declare it as a function to document its request and responses
 models/models.go:50: GET /api/tickets: map[string]any holds values of any type: its schema is an object with any properties. Use a struct to document them
 handlers/tickets/tickets.go:108: GET /api/tickets/stats: map[string]any holds values of any type: its schema is an object with any properties. Use a struct to document them
 handlers/tickets/forms.go:162: PUT /api/tickets/{ticket}/name: the rules of Name are a list built when the request arrives, so they can't be read

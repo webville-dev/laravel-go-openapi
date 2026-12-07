@@ -84,10 +84,14 @@ func TestStrictFailsOnWhatTheGeneratorCannotRead(t *testing.T) {
 	})
 	client := tests.New(t, withClosure)
 
-	const warning = "GET /api/ping: the handler is a closure"
-	client.Command("openapi:generate --stdout").AssertSuccessful().AssertErrorOutputContains(warning).AssertOutputContains(`"/api/ping"`)
+	const warning = "isn't in a package whose source could be read"
+	client.Command("openapi:generate --stdout").AssertSuccessful().
+		AssertErrorOutputContains("GET /api/ping: the handler app/tests/feature_test.").
+		AssertErrorOutputContains(warning).
+		AssertOutputContains(`"/api/ping"`)
 	strict := client.Command("openapi:generate --stdout --strict").
 		AssertFailed().
+		AssertErrorOutputContains("GET /api/ping: the handler app/tests/feature_test.").
 		AssertErrorOutputContains(warning).
 		AssertErrorOutputContains("1 part of the API couldn't be read from the source, and --strict allows none")
 	if strict.Stdout != "" {

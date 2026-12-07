@@ -130,10 +130,37 @@ func (b *builder) middleware() {
 			continue
 		}
 
-		fn, site, why := b.g.middlewareFunc(bare)
+		fn, cl, site, near, why := b.g.middlewareFunc(bare)
+		if cl != nil {
+			prevUnbound, prevUsed := b.g.unbound, b.g.usedUnbound
+			bound, unbound, warnMsg := b.g.resolveTypeArgs(cl.owner, ownerName(cl.decl.pkg, cl.owner), "middleware", "", "", false)
+			if warnMsg != "" {
+				b.g.unbound = unbound
+				b.g.usedUnbound = false
+			}
+			b.errorsOnly = true
+			b.walkClosure(cl.decl.pkg, cl.lit, bound)
+			b.errorsOnly = false
+			if site.IsValid() {
+				b.declare(b.g.declaredResponses(b.g.directives[site]))
+				b.place(b.g.declaredHeaders(b.g.directives[site]), true)
+			}
+			if warnMsg != "" && b.g.usedUnbound {
+				b.g.warn(cl.owner.Pos(), warnMsg)
+			}
+			b.g.unbound, b.g.usedUnbound = prevUnbound, prevUsed
+
+			continue
+		}
+
 		decl, ok := b.g.funcs[fn]
 		if fn == nil || !ok {
-			b.g.warn(token.NoPos, fmt.Sprintf("the middleware %s couldn't be read (%s), so the errors it answers with aren't documented: declare it as a type or a function", name, why))
+			if fn != nil && why == "" {
+				why = "its body couldn't be read"
+			}
+			if why != "" {
+				b.g.warn(near, fmt.Sprintf("the middleware %s couldn't be read (%s), so the errors it answers with aren't documented: declare it as a type or a function", name, why))
+			}
 			continue
 		}
 
@@ -147,36 +174,38 @@ func (b *builder) middleware() {
 	}
 }
 
-// middlewareFunc finds the function that runs a middleware of the
-// application's: the Handle method of a type, or a function. site is where
-// the middleware is declared, which its directives are filed under.
-func (g *generator) middlewareFunc(name string) (fn *types.Func, site token.Pos, why string) {
+// middlewareFunc finds the function or resolved closure that runs a
+// middleware of the application's: the Handle method of a type, a
+// function, or a closure. site is where the middleware's directives are
+// filed (the type, function, or middleware factory), and near is the
+// position for a warning when the middleware can't be read.
+func (g *generator) middlewareFunc(name string) (fn *types.Func, cl *resolvedClosure, site, near token.Pos, why string) {
 	path, symbol := splitHandler(name)
-	if closure.MatchString(symbol) || strings.Contains(symbol, ".func") {
-		return nil, token.NoPos, "it is a closure, which the route table can't name"
-	}
 	pkg := g.pkgs[path]
 	if pkg == nil {
-		return nil, token.NoPos, "its package's source couldn't be read"
+		return nil, nil, token.NoPos, token.NoPos, "its package's source couldn't be read"
 	}
 
-	receiver, method, isMethod := strings.Cut(strings.NewReplacer("(", "", ")", "", "*", "").Replace(symbol), ".")
-	switch obj := pkg.Types.Scope().Lookup(receiver).(type) {
-	case *types.Func:
-		if !isMethod {
-			return obj.Origin(), obj.Pos(), ""
-		}
-	case *types.TypeName:
-		if !isMethod {
-			method = "Handle"
-		}
-		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(obj.Type()), true, pkg.Types, method)
-		if fn, ok := found.(*types.Func); ok {
-			return fn.Origin(), obj.Pos(), ""
-		}
+	if found, foundSite := lookupMiddleware(pkg, symbol); found != nil {
+		return found, nil, foundSite, found.Pos(), ""
 	}
 
-	return nil, token.NoPos, "it wasn't found in its package"
+	cl, near, reason, isClosure := g.resolveClosure(pkg, symbol, roleMiddleware, "", "")
+	if cl != nil {
+		if isMiddlewareFactory(cl.decl.pkg, cl.decl.decl) {
+			site = cl.decl.decl.Name.Pos()
+		}
+
+		return nil, cl, site, cl.lit.Pos(), ""
+	}
+	if reason != "" {
+		return nil, nil, token.NoPos, near, reason
+	}
+	if isClosure && g.closuresOff {
+		return nil, nil, token.NoPos, token.NoPos, ""
+	}
+
+	return nil, nil, token.NoPos, token.NoPos, "it wasn't found in its package"
 }
 
 // secure documents the authentication that a middleware asks for.

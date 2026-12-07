@@ -273,7 +273,7 @@ func TestAHandlerWithoutSourceIsAWarning(t *testing.T) {
 	}
 	want := []string{
 		"-: GET /api/gone: the handler fixture/nowhere.Show isn't in a package whose source could be read",
-		"-: GET /api/inline: the handler is a closure, which the route table can't name: declare it as a function to document its request and responses",
+		"-: GET /api/inline: the handler fixture/nowhere_test.TestIt.func1 isn't in a package whose source could be read",
 	}
 	if !slices.Equal(warnings, want) {
 		t.Errorf("the warnings are\n%s\nwant\n%s", strings.Join(warnings, "\n"), strings.Join(want, "\n"))

@@ -9,21 +9,21 @@ import (
 
 // A panic while a route is read is a bug in the generator. It comes back
 // as an error that names the route and has the stack, and not as a panic
-// in the caller. The closure pattern is nil here to cause one: nothing in
-// the package is there for a test to break.
+// in the caller. The closureStep pattern is nil here to cause one: nothing
+// in the package is there for a test to break.
 func TestAPanicInTheGeneratorIsAnErrorThatNamesTheRoute(t *testing.T) {
-	pattern := closure
-	closure = nil
-	t.Cleanup(func() { closure = pattern })
+	pattern := closureStep
+	closureStep = nil
+	t.Cleanup(func() { closureStep = pattern })
 
 	result, err := Generate(Config{Dir: Fixture(t, "app")}, []web.Route{
-		{URI: "/api/health", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.health", JSON: true},
+		{URI: "/api/ping", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.API.func1", JSON: true},
 	})
 	if err == nil || result != nil {
 		t.Fatalf("the result is %v and the error is %v, want no result and an error", result, err)
 	}
 	for _, want := range []string{
-		"openapi: the generator panicked while it read GET /api/health, which is a bug in laravel-go-openapi",
+		"openapi: the generator panicked while it read GET /api/ping, which is a bug in laravel-go-openapi",
 		"nil pointer dereference",
 		// The stack says where, down to the function that panicked.
 		"generator.(*generator).handler(",

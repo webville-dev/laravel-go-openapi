@@ -77,8 +77,15 @@
           "Ping"
         ],
         "responses": {
-          "default": {
-            "description": "The response isn't documented."
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

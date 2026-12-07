@@ -316,7 +316,7 @@ func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
 	// What a middleware reads and passes on stays out of the operation.
 	equal(t, "a staff route's parameters", doc.at("paths", "/api/staff", "get", "parameters"), nil)
 	equal(t, "a tenant route's statuses", doc.statuses("/api/tenant", "get"), []string{"200", "404", "503"})
-	equal(t, "an unreadable middleware's route's statuses", doc.statuses("/api/limited", "get"), []string{"200"})
+	equal(t, "a closure middleware factory's route's statuses", doc.statuses("/api/limited", "get"), []string{"200", "429"})
 
 	equal(t, "a verified route's statuses", doc.statuses("/api/verified", "get"), []string{"200", "401", "403"})
 	equal(t, "a verified route's 403", doc.at("paths", "/api/verified", "get", "responses", "403", "description"), "The user's email address isn't verified.")
@@ -325,7 +325,6 @@ func TestMiddlewareAnswersForEveryRouteBehindIt(t *testing.T) {
 	equal(t, "a session route's security", doc.at("paths", "/api/session", "get", "security"), []map[string][]string{{"sessionAuth": {}}})
 
 	doc.wantWarnings(
-		"GET /api/limited: the middleware fixture/middleware.Limit.func1 couldn't be read (it is a closure, which the route table can't name), so the errors it answers with aren't documented",
 		"GET /api/elsewhere: the middleware example.com/other/middleware.Guard couldn't be read (its package's source couldn't be read)",
 	)
 }

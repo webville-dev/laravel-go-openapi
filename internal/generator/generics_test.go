@@ -40,11 +40,11 @@ func TestAGenericHandlerIsFoundWithoutItsTypeArguments(t *testing.T) {
 	equal(t, "a generic type's method's summary", doc.at("paths", "/api/boxes", "get", "summary"), "Answers with the box's value")
 	equal(t, "a hidden generic handler's path", doc.at("paths", "/api/hidden"), nil)
 
-	// A closure in a generic function is a closure still, and is reported
-	// at the function that declares it.
+	// An unmatched closure in a generic function keeps no operation ID and
+	// is reported at the function that declares it.
 	doc = documentOf(t, generator.Config{}, get("/api/inline", "fixture/handlers/generics.List[...].func1"))
 	equal(t, "a closure's operation ID", doc.at("paths", "/api/inline", "get", "operationId"), nil)
-	doc.wantWarnings("handlers/generics/generics.go:23: GET /api/inline: the handler is a closure, which the route table can't name")
+	doc.wantWarnings("handlers/generics/generics.go:23: GET /api/inline: the handler fixture/handlers/generics.List[...].func1 couldn't be read (it doesn't match any closure in the source)")
 }
 
 // The route table doesn't say which types a route's handler has. When the

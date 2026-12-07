@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -183,7 +184,10 @@ type generator struct {
 	// constraints.
 	instances     map[*types.Func][][]types.Type
 	registrations map[*types.Func][]registration
+	closureRegs   map[*types.Func][]closureReg
 	unbound       map[*types.TypeParam]bool
+	usedUnbound   bool
+	closuresOff   bool
 	// vars are the package-level variables with an initial value, and
 	// changed are the ones that the application assigns to later.
 	vars    map[*types.Var]varDecl
@@ -312,6 +316,7 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 		funcs:         map[*types.Func]funcDecl{},
 		instances:     map[*types.Func][][]types.Type{},
 		registrations: map[*types.Func][]registration{},
+		closureRegs:   map[*types.Func][]closureReg{},
 		docs:          map[token.Pos]string{},
 		vars:          map[*types.Var]varDecl{},
 		changed:       map[*types.Var]bool{},
@@ -333,6 +338,10 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 			result, err = nil, g.bug(cause, debug.Stack())
 		}
 	}()
+	if !closureCanary() {
+		g.closuresOff = true
+		g.warn(token.NoPos, fmt.Sprintf("closure resolution is off: %s names closures differently than expected, so closure handlers and closure middleware aren't documented until laravel-go-openapi is updated", runtime.Version()))
+	}
 	if err := g.load(routes); err != nil {
 		return nil, err
 	}
@@ -683,10 +692,15 @@ func (g *generator) indexInstances(pkg *packages.Package, file *ast.File) {
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.CallExpr:
-			if id := calleeIdent(node); id != nil {
-				called[id] = true
+			// Calls to a generic handler don't register a route, whereas
+			// calls to a generic handler or middleware factory instantiate
+			// the factory to produce the route's closure.
+			if fn := callee(info, node); fn == nil || (!returnsHandler(fn.Signature()) && !returnsMiddleware(fn.Signature())) {
+				if id := calleeIdent(node); id != nil {
+					called[id] = true
+				}
+				called[ast.Unparen(node.Fun)] = true
 			}
-			called[ast.Unparen(node.Fun)] = true
 		case *ast.Ident:
 			instance, generic := info.Instances[node]
 			if fn, ok := info.Uses[node].(*types.Func); ok && generic && !called[node] {
@@ -724,17 +738,29 @@ func typeArgs(args *types.TypeList) []types.Type {
 }
 
 // indexRegistrations records calls to *routing.Router's route registration
-// methods whose handler argument names a generic function or a method of a
-// generic type with concrete type arguments, and whose path (and Match
-// methods) are constants.
+// methods whose handler argument is a function literal, an instantiated
+// generic function or method of a generic type, or a direct call to a
+// generic handler factory, along with its HTTP methods and static path.
 func (g *generator) indexRegistrations(pkg *packages.Package, file *ast.File) {
 	info := pkg.TypesInfo
+	for _, decl := range file.Decls {
+		var owner *types.Func
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			if obj, ok := info.Defs[fn.Name].(*types.Func); ok {
+				owner = obj.Origin()
+			}
+		}
+		g.indexDeclRegistrations(info, owner, decl)
+	}
+}
+
+func (g *generator) indexDeclRegistrations(info *types.Info, owner *types.Func, decl ast.Decl) {
 	// groups maps a Group callback's router parameter to the receiver
 	// expression Group was called on, when that parameter isn't reassigned
 	// in the callback.
 	groups := map[*types.Var]ast.Expr{}
 
-	ast.Inspect(file, func(node ast.Node) bool {
+	ast.Inspect(decl, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -758,26 +784,26 @@ func (g *generator) indexRegistrations(pkg *packages.Package, file *ast.File) {
 				groups[param] = sel.X
 			}
 		case routingPkg + ".Router.Get":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodGet}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodGet, http.MethodHead}, call.Args, 0, 1)
 		case routingPkg + ".Router.Post":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodPost}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodPost}, call.Args, 0, 1)
 		case routingPkg + ".Router.Put":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodPut}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodPut}, call.Args, 0, 1)
 		case routingPkg + ".Router.Patch":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodPatch}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodPatch}, call.Args, 0, 1)
 		case routingPkg + ".Router.Delete":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodDelete}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodDelete}, call.Args, 0, 1)
 		case routingPkg + ".Router.Options":
-			g.recordRegistration(info, groups, sel.X, []string{http.MethodOptions}, call.Args, 0, 1)
+			g.recordRegistration(info, owner, groups, sel.X, []string{http.MethodOptions}, call.Args, 0, 1)
 		case routingPkg + ".Router.Match":
 			if len(call.Args) != 3 {
 				return true
 			}
 			methods, ok := constMethods(info, call.Args[0])
-			if !ok {
-				return true
+			if ok && slices.Contains(methods, http.MethodGet) && !slices.Contains(methods, http.MethodHead) {
+				methods = append(methods, http.MethodHead)
 			}
-			g.recordRegistration(info, groups, sel.X, methods, call.Args, 1, 2)
+			g.recordRegistration(info, owner, groups, sel.X, methods, call.Args, 1, 2)
 		}
 
 		return true
@@ -803,12 +829,25 @@ func routerMethod(info *types.Info, call *ast.CallExpr) (*ast.SelectorExpr, *typ
 	return sel, fn
 }
 
-func (g *generator) recordRegistration(info *types.Info, groups map[*types.Var]ast.Expr, recv ast.Expr, methods []string, args []ast.Expr, uriIdx, handlerIdx int) {
+func (g *generator) recordRegistration(info *types.Info, owner *types.Func, groups map[*types.Var]ast.Expr, recv ast.Expr, methods []string, args []ast.Expr, uriIdx, handlerIdx int) {
 	if len(args) <= max(uriIdx, handlerIdx) {
 		return
 	}
-	uri, ok := constString(info, args[uriIdx])
-	if !ok {
+	uri, hasURI := constString(info, args[uriIdx])
+	path := ""
+	if hasURI {
+		path = staticRoutePath(info, groups, recv, uri)
+	}
+	if owner != nil {
+		if lit := unwrapFuncLit(info, args[handlerIdx]); lit != nil && (len(methods) > 0 || path != "") {
+			g.closureRegs[owner] = append(g.closureRegs[owner], closureReg{
+				lit:     lit,
+				methods: methods,
+				path:    path,
+			})
+		}
+	}
+	if !hasURI || len(methods) == 0 {
 		return
 	}
 	fn, targs := genericHandler(info, args[handlerIdx])
@@ -818,15 +857,31 @@ func (g *generator) recordRegistration(info *types.Info, groups map[*types.Var]a
 	g.registrations[fn] = append(g.registrations[fn], registration{
 		args:    targs,
 		methods: methods,
-		path:    staticRoutePath(info, groups, recv, uri),
+		path:    path,
 	})
 }
 
+func unwrapFuncLit(info *types.Info, expr ast.Expr) *ast.FuncLit {
+	expr = ast.Unparen(expr)
+	if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 && info.Types[call.Fun].IsType() {
+		expr = ast.Unparen(call.Args[0])
+	}
+	lit, _ := expr.(*ast.FuncLit)
+
+	return lit
+}
+
 // genericHandler returns the origin function and concrete type arguments
-// named by expr when expr is an instantiated generic function or a method
-// value of a generic type, read as indexInstances reads them.
+// named by expr when expr is an instantiated generic function, a method
+// value of a generic type, or a direct call to a generic handler factory.
 func genericHandler(info *types.Info, expr ast.Expr) (*types.Func, []types.Type) {
 	expr = ast.Unparen(expr)
+	if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 && info.Types[call.Fun].IsType() {
+		expr = ast.Unparen(call.Args[0])
+	}
+	if call, ok := expr.(*ast.CallExpr); ok && isHandlerType(info.TypeOf(call)) {
+		expr = ast.Unparen(call.Fun)
+	}
 	if sel, ok := expr.(*ast.SelectorExpr); ok {
 		if selection := info.Selections[sel]; selection != nil && selection.Kind() == types.MethodVal {
 			if method, ok := selection.Obj().(*types.Func); ok {
@@ -1127,12 +1182,6 @@ func openAPIPath(uri string) (path string, params []string) {
 	return path, params
 }
 
-// closure matches the symbol that the route table gives a function
-// literal: the function that declares it, then func and the literal's
-// number within it, as in API.func2. The source has no declaration of that
-// name, so the handler is found by the declaring function instead.
-var closure = regexp.MustCompile(`^(\w+)\.func(\d+)`)
-
 // stripTypeArgs removes balanced [...] type argument lists from a runtime
 // symbol name, so that a "/" inside type arguments can't split the package
 // path and a generic factory keeps its trailing closure steps. Unbalanced
@@ -1193,47 +1242,42 @@ func splitHandler(handler string) (pkg, symbol string) {
 	return handler[:slash+1+dot], strings.TrimSuffix(handler[slash+1+dot+1:], "-fm")
 }
 
-// handler finds the declaration of a route's handler. When the handler is
-// a closure, which the route table doesn't say enough to find, it returns
-// the position of the function that declares the closure.
-func (g *generator) handler(route web.Route) (fn *types.Func, near token.Pos, why string) {
+// handler finds the declaration or resolved closure of a route's handler.
+// Named lookup runs first so a real method named func1 stays a method.
+func (g *generator) handler(route web.Route, method string) (fn *types.Func, cl *resolvedClosure, near token.Pos, why string, isClosure bool) {
 	path, symbol := splitHandler(route.Handler)
 	pkg := g.pkgs[path]
-	if m := closure.FindStringSubmatch(symbol); m != nil {
-		if pkg != nil {
-			if outer := pkg.Types.Scope().Lookup(m[1]); outer != nil {
-				near = outer.Pos()
-			}
-		}
-
-		return nil, near, "the handler is a closure, which the route table can't name: declare it as a function to document its request and responses"
-	}
 	if pkg == nil {
-		return nil, token.NoPos, fmt.Sprintf("the handler %s isn't in a package whose source could be read", route.Handler)
+		return nil, nil, token.NoPos, fmt.Sprintf("the handler %s isn't in a package whose source could be read", route.Handler), looksLikeClosure(symbol)
 	}
 
-	receiver, method, isMethod := strings.Cut(symbol, ".")
-	receiver = strings.Trim(receiver, "(*)")
-	obj := pkg.Types.Scope().Lookup(receiver)
-	if !isMethod {
-		if fn, ok := obj.(*types.Func); ok {
-			return fn, fn.Pos(), ""
-		}
-	} else if named, ok := obj.(*types.TypeName); ok {
-		found, _, _ := types.LookupFieldOrMethod(types.NewPointer(named.Type()), true, pkg.Types, method)
-		if fn, ok := found.(*types.Func); ok {
-			return fn, fn.Pos(), ""
-		}
+	if found := lookupFunc(pkg, symbol); found != nil {
+		return found, nil, found.Pos(), "", false
 	}
 
-	return nil, token.NoPos, fmt.Sprintf("the handler %s wasn't found in its package", route.Handler)
+	cl, near, reason, isClosure := g.resolveClosure(pkg, symbol, roleHandler, method, route.URI)
+	if cl != nil {
+		return nil, cl, cl.lit.Pos(), "", true
+	}
+	if reason != "" {
+		return nil, nil, near, fmt.Sprintf("the handler %s couldn't be read (%s), so its request and responses aren't documented: declare it as a function", route.Handler, reason), true
+	}
+	if isClosure && g.closuresOff {
+		return nil, nil, token.NoPos, "", true
+	}
+
+	return nil, nil, token.NoPos, fmt.Sprintf("the handler %s wasn't found in its package", route.Handler), isClosure
 }
 
 // operation documents one method of route. It returns nil for a handler
 // that //openapi:hide leaves out.
 func (g *generator) operation(route web.Route, method string, params []string) *spec.Operation {
 	g.unbound = nil
-	defer func() { g.unbound = nil }()
+	g.usedUnbound = false
+	defer func() {
+		g.unbound = nil
+		g.usedUnbound = false
+	}()
 
 	b := &builder{
 		g:      g,
@@ -1245,18 +1289,24 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 		passing: map[int][][]headerUse{},
 	}
 
-	fn, near, why := g.handler(route)
+	fn, cl, near, why, isClosure := g.handler(route, method)
 	pkgPath, symbol := splitHandler(route.Handler)
 	decl, read := funcDecl{}, false
 	if fn != nil {
 		decl, read = g.funcs[fn.Origin()]
 	}
 	var own, shared []*directive
-	if read {
+	switch {
+	case read:
 		own, shared = g.directives[decl.decl.Name.Pos()], g.packageDirectives[decl.pkg][token.NoPos]
-		if first(own, "hide") != nil || first(shared, "hide") != nil {
-			return nil
+	case cl != nil:
+		shared = g.packageDirectives[cl.decl.pkg][token.NoPos]
+		if isHandlerFactory(cl.decl.pkg, cl.decl.decl) {
+			own = g.directives[cl.decl.decl.Name.Pos()]
 		}
+	}
+	if first(own, "hide") != nil || first(shared, "hide") != nil {
+		return nil
 	}
 
 	for _, name := range params {
@@ -1269,12 +1319,51 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	}
 
 	b.middleware()
-	b.op.OperationID = cmp.Or(route.Name, operationID(pkgPath, symbol))
+	if isClosure {
+		b.op.OperationID = route.Name
+	} else {
+		b.op.OperationID = cmp.Or(route.Name, operationID(pkgPath, symbol))
+	}
 	g.coverage.Operations++
 
 	switch {
+	case cl != nil:
+		// A factory's plain doc comment describes the factory, not the
+		// endpoint, so only explicit //openapi: directives supply prose.
+		b.op.Tags = b.tag(cl.decl.pkg, route, append(slices.Clone(own), shared...))
+		if d := first(own, "summary"); d != nil {
+			b.op.Summary = d.args
+		}
+		if described := named(own, "description"); len(described) > 0 {
+			b.op.Description = text(described)
+		}
+		b.op.Description, b.op.Deprecated = deprecation(own, "", b.op.Description)
+		if b.op.Summary == "" {
+			g.undocumented(cl.lit.Pos(), cl.decl.pkg.Name+"."+symbol)
+		} else {
+			g.coverage.Summarized++
+		}
+
+		b.declared = g.declaredResponses(own)
+		b.place(g.declaredHeaders(own), false)
+		bound, unbound, warnMsg := g.resolveTypeArgs(cl.owner, ownerName(cl.decl.pkg, cl.owner), "handler", method, route.URI, true)
+		b.typeArgs = bound
+		if warnMsg != "" {
+			g.unbound = unbound
+			g.usedUnbound = false
+		}
+		b.walkClosure(cl.decl.pkg, cl.lit, bound)
+		b.declare(b.declared)
+		if warnMsg != "" && g.usedUnbound {
+			g.warn(cl.owner.Pos(), warnMsg)
+		}
+		b.finish(true)
+
+		return b.op
 	case fn == nil:
-		g.warn(near, why)
+		if why != "" {
+			g.warn(near, why)
+		}
 		b.op.Tags = b.tag(g.pkgs[pkgPath], route, nil)
 		b.finish(false)
 		g.undocumented(token.NoPos, route.Handler)
@@ -1317,25 +1406,36 @@ func (g *generator) operation(route web.Route, method string, params []string) *
 	return b.op
 }
 
-// handlerTypes returns the type arguments of a handler that has type
-// parameters, for the walk to read its body with. The route table has
-// none of them, so when the application's source uses the handler with
-// one list of type arguments and no other, that list is used.
-//
-// With several lists, it matches the route by HTTP method and the static
-// path of each registration on *routing.Router (exact or a suffix at a
-// segment boundary), resolving when every matching registration agrees on
-// one list of type arguments. Otherwise, or when the source never uses
-// the handler with type arguments, this operation's type parameters are
-// left for their constraints to document, reported once at the handler.
+// handlerTypes returns the type arguments of a named handler that has type
+// parameters, setting g.unbound and warning immediately when none settle.
 func (g *generator) handlerTypes(fn *types.Func, name, method, uri string) map[*types.TypeParam]types.Type {
+	bound, unbound, warnMsg := g.resolveTypeArgs(fn, name, "handler", method, uri, true)
+	if warnMsg != "" {
+		g.unbound = unbound
+		g.warn(fn.Pos(), warnMsg)
+	}
+
+	return bound
+}
+
+// resolveTypeArgs resolves the type arguments of a generic handler or
+// factory fn. The route table has none of them, so when the application's
+// source uses fn with one list of type arguments and no other, that list
+// is used.
+//
+// With several lists and matchReg set, it matches the route by HTTP method
+// and the static path of each registration on *routing.Router (exact or a
+// suffix at a segment boundary), resolving when every matching registration
+// agrees on one list of type arguments. Otherwise it returns the unbound
+// type parameters and the fallback warning message for the caller to emit.
+func (g *generator) resolveTypeArgs(fn *types.Func, name, role, method, uri string, matchReg bool) (bound map[*types.TypeParam]types.Type, unbound map[*types.TypeParam]bool, warnMsg string) {
 	sig := fn.Signature()
 	params := sig.TypeParams()
 	if sig.Recv() != nil {
 		params = sig.RecvTypeParams()
 	}
 	if params.Len() == 0 {
-		return nil
+		return nil, nil, ""
 	}
 
 	bind := func(list []types.Type) map[*types.TypeParam]types.Type {
@@ -1349,21 +1449,20 @@ func (g *generator) handlerTypes(fn *types.Func, name, method, uri string) map[*
 
 	uses := g.instances[fn.Origin()]
 	if len(uses) == 1 && len(uses[0]) == params.Len() {
-		return bind(uses[0])
+		return bind(uses[0]), nil, ""
 	}
-	if len(uses) > 1 {
+	if matchReg && len(uses) > 1 {
 		if matched := g.matchRegistration(fn.Origin(), method, uri, params.Len()); matched != nil {
-			return bind(matched)
+			return bind(matched), nil, ""
 		}
 	}
 
-	unbound := map[*types.TypeParam]bool{}
+	unbound = map[*types.TypeParam]bool{}
 	var names []string
 	for tparam := range params.TypeParams() {
 		unbound[tparam] = true
 		names = append(names, tparam.Obj().Name())
 	}
-	g.unbound = unbound
 	found := "the application's source never uses it with its type arguments"
 	if len(uses) > 0 {
 		var written []string
@@ -1387,10 +1486,10 @@ func (g *generator) handlerTypes(fn *types.Func, name, method, uri string) map[*
 	if len(names) > 1 {
 		documented = "are documented by their constraints"
 	}
-	g.warn(fn.Pos(), fmt.Sprintf("the handler %s has type parameters, and %s, so %s %s. Call it from a plain function for each route to document its types",
-		name, found, series(names), documented))
+	warnMsg = fmt.Sprintf("the %s %s has type parameters, and %s, so %s %s. Call it from a plain function for each route to document its types",
+		role, name, found, series(names), documented)
 
-	return nil
+	return nil, unbound, warnMsg
 }
 
 // matchRegistration returns the single list of want type arguments shared
@@ -1457,7 +1556,7 @@ func (g *generator) undocumented(pos token.Pos, handler string) {
 // and Box[...].Show, which are "posts.list" and "posts.box.show".
 func operationID(pkgPath, symbol string) string {
 	symbol = bareSymbol(symbol)
-	if pkgPath == "" || closure.MatchString(symbol) {
+	if pkgPath == "" {
 		return ""
 	}
 	parts := []string{pkgPath[strings.LastIndex(pkgPath, "/")+1:]}

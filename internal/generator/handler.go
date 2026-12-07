@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"go.laravel.com/web"
+	"golang.org/x/tools/go/packages"
 
 	"github.com/webville-dev/laravel-go-openapi/internal/spec"
 )
@@ -199,6 +200,14 @@ func (b *builder) walk(decl funcDecl, call *ast.CallExpr, caller *frame, status 
 		} else {
 			maps.Copy(f.typeArgs, b.typeArgs)
 		}
+	})
+}
+
+// walkClosure reads a resolved function literal in a fresh frame with
+// local variable collection scoped to the literal's body.
+func (b *builder) walkClosure(pkg *packages.Package, lit *ast.FuncLit, typeArgs map[*types.TypeParam]types.Type) {
+	b.walkBody(funcBody{pkg: pkg, typ: lit.Type, body: lit.Body}, 0, func(f *frame) {
+		maps.Copy(f.typeArgs, typeArgs)
 	})
 }
 
@@ -1060,7 +1069,7 @@ func (b *builder) bound(f *frame, call *ast.CallExpr, name, column ast.Expr) {
 	}
 
 	model := f.result(call)
-	if model == nil {
+	if model == nil || b.g.isUnbound(model) {
 		return
 	}
 	by := cmp.Or(b.route.Fields[p.Name], b.g.routeKey(model))

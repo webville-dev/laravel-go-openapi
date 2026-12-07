@@ -10,6 +10,20 @@ sees it as a stale document after an upgrade.
 
 ## Unreleased
 
+- Closure handlers and closure middleware are documented when the
+  generator can tell which function literal the route table means,
+  including factories (plain and generic) and `Group` callbacks. Handler
+  factories accept handler directives on their doc comments, and
+  middleware factories accept `//openapi:response` and `//openapi:header`;
+  a factory's plain doc comment isn't read as a summary, and inline
+  closures take no directives. Package-level `var` and `func init()`
+  closures, range-over-function closures, closures after dead code or a
+  constant condition that can't be settled, handler decorators that share
+  one closure, and `web.WrapMiddleware` closures stay unsupported with a
+  warning. A run-time canary turns closure resolution off with a warning
+  if a future Go release changes how closures are named. Applications with
+  closures get a different document, so `openapi:generate --check` reports
+  the committed document as out of date until it is generated again.
 - A generic handler, or a method of a generic type, registered with
   several lists of type arguments is now matched to each route by HTTP
   method and the path the source shows on `*routing.Router` (`Get`,

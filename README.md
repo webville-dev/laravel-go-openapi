@@ -429,13 +429,17 @@ status the operation is known to answer with.
 | `auth.RequireVerifiedEmail` | 401 and 403 |
 | `middleware.ValidateSignature` | 403, and the `signature` and `expires` parameters |
 | `middleware.Throttle` | 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Every response it passes on has `X-RateLimit-Limit` and `X-RateLimit-Remaining` |
-| A middleware of the application: a type with a `Handle` method, or a function | The errors its body answers with, read as a handler's is. What it passes on from `next` is the handler's, with the headers it sets on it: `next(r).WithHeader(...)`, or `res := next(r)` and then `res.Header.Set(...)` |
+| A middleware of the application: a type with a `Handle` method, a function, or a closure | The errors its body answers with, read as a handler's is. What it passes on from `next` is the handler's, with the headers it sets on it: `next(r).WithHeader(...)`, or `res := next(r)` and then `res.Header.Set(...)` |
 
-A middleware built by a closure can't be read, and is a warning.
-`//openapi:response` on a middleware documents what it answers on every
-route behind it, and `//openapi:header` the headers it sets. A middleware
-type takes them on the type, not on its `Handle` method, where they are a
-warning.
+A closure middleware, inline or returned by a factory, is read when the
+generator can tell which function literal the route table means (see
+[Not supported](#not-supported)). `//openapi:response` on a middleware
+documents what it answers on every route behind it, and
+`//openapi:header` the headers it sets. A middleware type takes them on
+the type, not on its `Handle` method, where they are a warning. A
+middleware factory (a function returning a middleware type whose body
+contains a middleware literal) takes them on its doc comment; an inline
+closure takes none.
 
 **A middleware's header is on the responses it passes on, and not on its
 own.** Those are the responses of the handler and of the middleware after
@@ -484,7 +488,8 @@ and reported.
 | Doc comments | An operation's summary and description; a schema's, property's, and package's (tag's) description. A `Deprecated:` paragraph marks an operation, schema, or property deprecated |
 
 Operations are tagged by the handler's package. An operation's ID is its
-route's name, or else its handler, such as `posts.index`. The second
+route's name, or else its handler, such as `posts.index`; a closure
+handler has no `operationId` unless the route is named. The second
 operation to want an ID has its method added: a route that answers PUT and
 PATCH is `posts.update` and `posts.update.patch`. The routes' names are
 given out before any handler's, so a name is never taken by a handler. An
@@ -493,14 +498,16 @@ GET routes, is numbered (`posts.index.get.2`) and reported with the route
 that has it, since which route gets the number depends on their order. The
 fix is Laravel's own: `route.Get("/archive", posts.Index).Name("posts.archive")`.
 
-A generic handler, or a method of a generic type, is documented with the
-type arguments the application uses it with. When the application uses it
-with one list of types, every route gets those types. When it uses the
-handler with several, each route is matched to its `*routing.Router`
-registration by HTTP method and the path the source shows, including
-constant `Prefix(...)` chains and `Prefix(...).Group(...)` callbacks. When
-no single list matches, each type parameter is documented by its
-constraint, with a warning.
+A generic handler, a method of a generic type, or a generic handler
+factory (`route.Get("/products", ListOf[Product]())`) is documented with
+the type arguments the application uses it with. When the application uses
+it with one list of types, every route gets those types. When it uses it
+with several, each route is matched to its `*routing.Router` registration
+by HTTP method and the path the source shows, including constant
+`Prefix(...)` chains and `Prefix(...).Group(...)` callbacks. When no
+single list matches, each type parameter is documented by its constraint,
+with a warning (for a closure factory, only when the closure uses the
+type parameter).
 
 ### Component names
 
@@ -638,6 +645,13 @@ Three rules decide what a directive does:
 | `//openapi:deprecated [<reason>]` | Handler, type, field | Marks it deprecated, with the reason appended to the description |
 | `//openapi:hide` | Handler, package | Leaves the operation, or every operation of the package, out of the document |
 
+A function that returns a closure handler (and contains a handler literal
+in its body) takes handler directives on its doc comment, and a function
+that returns a closure middleware (and contains a middleware literal in
+its body) takes `//openapi:response` and `//openapi:header` there. A
+factory's plain doc comment isn't read as a summary or description, and
+an inline closure takes no directives.
+
 ### Response bodies
 
 | Body | Meaning |
@@ -756,8 +770,10 @@ documented routes only.
 ## Summaries
 
 A summary is the first sentence of a handler's doc comment, or its
-`//openapi:summary`. The generator never writes one of its own: a summary
-made from a handler's name says nothing the path doesn't.
+`//openapi:summary`. A closure handler has no summary unless it comes
+from a factory's `//openapi:summary`. The generator never writes one of
+its own: a summary made from a handler's name says nothing the path
+doesn't.
 
 When some operations have none, the command says so on standard error:
 
@@ -775,7 +791,7 @@ Whatever can't be read is left out or left loose, and reported with its
 route and position:
 
 ```
-routes/api.go:10: GET /api/ping: the handler is a closure, which the route table can't name: declare it as a function to document its request and responses
+routes/api.go:10: GET /api/legacy: the handler app/routes.API.func2 couldn't be read (dead code or a constant condition before it makes its number uncertain), so its request and responses aren't documented: declare it as a function
 models/models.go:50: GET /api/tickets: map[string]any holds values of any type: its schema is an object with any properties. Use a struct to document them
 handlers/tickets/forms.go:156: PUT /api/tickets/{ticket}/name: the rules of Name are a list built when the request arrives, so they can't be read
 handlers/tickets/tickets.go:88: POST /api/tickets: the header "X-Queue" is set on a response that can't be followed back to the call that builds it, so it isn't documented: declare it with //openapi:header
@@ -812,8 +828,24 @@ branch.
   the same route can't be told apart: each type parameter is documented by
   its constraint, with a warning. Call the handler from a plain function
   for each route to document its types.
-- **Closure handlers and closure middleware.** The route is listed with
-  its path and method only; a closure middleware's errors aren't known.
+- **Closures that can't be singled out.** A closure handler or closure
+  middleware is documented when the generator can tell which function
+  literal the route table means, including closures inside `Group`
+  callbacks and closures returned by factories. These stay unsupported,
+  each with a warning:
+  - closures after dead code or a constant condition that can't be
+    settled;
+  - package-level `var` and `func init()` closures (a package `var`
+    holding a factory's result, such as `var Ops = RequireTeam("ops")`,
+    still works);
+  - range-over-function closures;
+  - handler decorators that share one closure across routes;
+  - `web.WrapMiddleware` closures.
+
+  Closure lookup relies on how the Go compiler names closures, which Go
+  doesn't specify. At the start of each run, a canary checks the active
+  Go toolchain's names against the modelled shapes and turns closure
+  resolution off for the run with a warning if they change.
 - **The web group's routes.** Only JSON routes are documented by default;
   `Include` can widen that.
 - **More than one application per `Package` value.** Call `openapi.New`

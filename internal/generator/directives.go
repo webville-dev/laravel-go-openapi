@@ -374,12 +374,12 @@ func (g *generator) checkHandlers() {
 					if len(list) == 0 {
 						continue
 					}
-					handles, guards := declShape(pkg, decl)
+					handles, guards, factory := declShape(pkg, decl)
 					owner := receiverName(decl)
 					for _, d := range list {
 						switch {
 						case handles:
-						case guards && guarding[d.name] != "" && owner != "":
+						case guards && guarding[d.name] != "" && owner != "" && !factory:
 							g.diagnose(d.pos, fmt.Sprintf("%s.%s is a method, so //openapi:%s has no effect: declare the middleware's %s on its type, %s", owner, decl.Name.Name, d.name, guarding[d.name], owner))
 						case guards && guarding[d.name] != "":
 						case guards:
@@ -470,11 +470,11 @@ func (g *generator) checkDirectives() {
 					// On any other function, and on a middleware's
 					// method, the directive has no effect, which
 					// checkHandlers reports.
-					handles, guards := declShape(pkg, decl)
-					if handles || guards && receiverName(decl) == "" {
+					handles, guards, factory := declShape(pkg, decl)
+					if handles || guards && (factory || receiverName(decl) == "") {
 						responses(decl.Name.Pos())
 					}
-					if handles {
+					if handles && !factory {
 						g.restated(g.directives[decl.Name.Pos()], docText(decl.Doc), decl.Name.Name)
 					}
 				case *ast.GenDecl:
@@ -535,15 +535,53 @@ func (g *generator) restated(list []*directive, doc, name string) {
 	}
 }
 
-// declShape reports whether a declared function has the signature of a
-// handler, or of a middleware.
-func declShape(pkg *packages.Package, decl *ast.FuncDecl) (handler, middleware bool) {
+// declShape reports whether a declared function is a handler or
+// middleware, or a factory returning one whose body contains a matching
+// function literal.
+func declShape(pkg *packages.Package, decl *ast.FuncDecl) (handler, middleware, factory bool) {
 	fn, ok := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
 	if !ok {
-		return false, false
+		return false, false, false
+	}
+	if handles, guards := handlerShape(fn.Signature()); handles || guards {
+		return handles, guards, false
+	}
+	if isHandlerFactory(pkg, decl) {
+		return true, false, true
+	}
+	if isMiddlewareFactory(pkg, decl) {
+		return false, true, true
 	}
 
-	return handlerShape(fn.Signature())
+	return false, false, false
+}
+
+// isHandlerFactory reports whether decl returns a handler type and its
+// body contains a handler function literal.
+func isHandlerFactory(pkg *packages.Package, decl *ast.FuncDecl) bool {
+	if decl == nil {
+		return false
+	}
+	fn, ok := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
+	if !ok {
+		return false
+	}
+
+	return returnsHandler(fn.Signature()) && hasClosureOfShape(pkg.TypesInfo, decl.Body, roleHandler)
+}
+
+// isMiddlewareFactory reports whether decl returns a middleware type and
+// its body contains a middleware function literal.
+func isMiddlewareFactory(pkg *packages.Package, decl *ast.FuncDecl) bool {
+	if decl == nil {
+		return false
+	}
+	fn, ok := pkg.TypesInfo.Defs[decl.Name].(*types.Func)
+	if !ok {
+		return false
+	}
+
+	return returnsMiddleware(fn.Signature()) && hasClosureOfShape(pkg.TypesInfo, decl.Body, roleMiddleware)
 }
 
 // guardsRoutes reports whether a declared type can be a route's

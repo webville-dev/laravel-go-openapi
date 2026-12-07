@@ -352,6 +352,7 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 
 	case *types.TypeParam:
 		if g.unbound[t] {
+			g.usedUnbound = true
 			return g.constraint(t, m, at)
 		}
 		g.warn(at, fmt.Sprintf("the type parameter %s isn't known here: its schema accepts any value", t.Obj().Name()))
@@ -365,8 +366,12 @@ func (g *generator) schema(t types.Type, m mode, at token.Pos) *spec.Schema {
 // generator.handlerTypes.
 func (g *generator) isUnbound(t types.Type) bool {
 	param, ok := t.(*types.TypeParam)
+	if ok && g.unbound[param] {
+		g.usedUnbound = true
+		return true
+	}
 
-	return ok && g.unbound[param]
+	return false
 }
 
 // constraint returns the schema of a type parameter whose argument isn't
@@ -923,6 +928,9 @@ func (g *generator) form(t types.Type, given *passed, at token.Pos) *spec.Schema
 	}
 	call, ok := group.calls[given.call.Pos()]
 	if !ok {
+		if g.unbound != nil && parameterized(named) {
+			g.usedUnbound = true
+		}
 		call = &heldCall{rules: rules, route: g.route, unbound: g.unbound}
 		group.calls[given.call.Pos()] = call
 	}
