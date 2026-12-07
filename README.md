@@ -844,8 +844,9 @@ branch.
 
   Closure lookup relies on how the Go compiler names closures, which Go
   doesn't specify. At the start of each run, a canary checks the active
-  Go toolchain's names against the modelled shapes and turns closure
-  resolution off for the run with a warning if they change.
+  Go toolchain's names against the modelled shapes. If they have changed,
+  closure resolution is off for the run, with one warning at the first
+  closure; an application without closures gets none.
 - **The web group's routes.** Only JSON routes are documented by default;
   `Include` can widen that.
 - **More than one application per `Package` value.** Call `openapi.New`

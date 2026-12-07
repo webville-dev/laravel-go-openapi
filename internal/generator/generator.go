@@ -187,7 +187,11 @@ type generator struct {
 	closureRegs   map[*types.Func][]closureReg
 	unbound       map[*types.TypeParam]bool
 	usedUnbound   bool
-	closuresOff   bool
+	// closuresOff is set when the canary finds that this Go release
+	// names closures differently, and closuresWarned once that has been
+	// reported, at the first closure the routes have.
+	closuresOff    bool
+	closuresWarned bool
 	// vars are the package-level variables with an initial value, and
 	// changed are the ones that the application assigns to later.
 	vars    map[*types.Var]varDecl
@@ -338,10 +342,7 @@ func Generate(cfg Config, routes []web.Route) (result *Result, err error) {
 			result, err = nil, g.bug(cause, debug.Stack())
 		}
 	}()
-	if !closureCanary() {
-		g.closuresOff = true
-		g.warn(token.NoPos, fmt.Sprintf("closure resolution is off: %s names closures differently than expected, so closure handlers and closure middleware aren't documented until laravel-go-openapi is updated", runtime.Version()))
-	}
+	g.closuresOff = !closureCanary()
 	if err := g.load(routes); err != nil {
 		return nil, err
 	}
@@ -1263,10 +1264,22 @@ func (g *generator) handler(route web.Route, method string) (fn *types.Func, cl 
 		return nil, nil, near, fmt.Sprintf("the handler %s couldn't be read (%s), so its request and responses aren't documented: declare it as a function", route.Handler, reason), true
 	}
 	if isClosure && g.closuresOff {
+		g.warnClosuresOff()
+
 		return nil, nil, token.NoPos, "", true
 	}
 
 	return nil, nil, token.NoPos, fmt.Sprintf("the handler %s wasn't found in its package", route.Handler), isClosure
+}
+
+// warnClosuresOff reports, once a run, that closures aren't documented
+// because the canary found this Go release names them differently.
+func (g *generator) warnClosuresOff() {
+	if g.closuresWarned {
+		return
+	}
+	g.closuresWarned = true
+	g.warn(token.NoPos, fmt.Sprintf("closure resolution is off: %s names closures differently than expected, so closure handlers and closure middleware aren't documented until laravel-go-openapi is updated", runtime.Version()))
 }
 
 // operation documents one method of route. It returns nil for a handler

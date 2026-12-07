@@ -202,6 +202,8 @@ func (g *generator) middlewareFunc(name string) (fn *types.Func, cl *resolvedClo
 		return nil, nil, token.NoPos, near, reason
 	}
 	if isClosure && g.closuresOff {
+		g.warnClosuresOff()
+
 		return nil, nil, token.NoPos, token.NoPos, ""
 	}
 

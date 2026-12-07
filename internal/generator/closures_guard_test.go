@@ -598,3 +598,22 @@ func TestClosureCanaryMismatchDisablesClosureResolutionAndWarnsOnce(t *testing.T
 		}
 	}
 }
+
+// An application without closures has nothing the canary protects, so a
+// future Go release that renames closures mustn't warn there (and fail
+// --strict).
+func TestClosureCanaryMismatchIsSilentWithoutClosures(t *testing.T) {
+	orig := closureCanary
+	closureCanary = func() bool { return false }
+	t.Cleanup(func() { closureCanary = orig })
+
+	result, err := Generate(Config{Dir: Fixture(t, "app")}, []web.Route{
+		{URI: "/api/health", Methods: []string{"GET", "HEAD"}, Handler: "fixture/routes.health", JSON: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("got warnings for an application without closures:\n%v", result.Warnings)
+	}
+}
